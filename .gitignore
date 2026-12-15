@@ -1,0 +1,24 @@
+__pycache__/
+*.pyc
+.DS_Store
+.env
+.env.*
+*.log
+node_modules/
+.build/
+desktop-resources/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/icons/icon.png
+dist/
+.task-backups/
+.playwright-cli/
+# Pre-release local notes, including private paths and historical test results
+/DESKTOP*.md
+/*-VERIFICATION.md
+/OFFLINE-TEST-RESULTS.md
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.wav

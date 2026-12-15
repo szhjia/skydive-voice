@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""No Key arguments or synthesis commands. No auto-start or arbitrary execution."""
+import argparse
+import json
+from pathlib import Path
+from notify_service import send, default_runtime
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Local cached playback / text inbox; never accepts API keys.')
+    parser.add_argument('--runtime-dir', type=Path, help='Private runtime directory, normally omit')
+    parser.add_argument('--mock', action='store_true', help='Contact the separate offline Mock app runtime')
+    sub = parser.add_subparsers(dest='op', required=True)
+    sub.add_parser('status')
+    sub.add_parser('list')
+    show = sub.add_parser('show', help='Display text only; never synthesize')
+    show.add_argument('--text', required=True)
+    play = sub.add_parser('play', help='Play the pre-saved fixed audio slot, offline')
+    play.add_argument('clip', choices=['complete'])
+    args = parser.parse_args()
+    request = {'op': args.op}
+    if args.op == 'show':
+        request['text'] = args.text
+    elif args.op == 'play':
+        request['clip'] = args.clip
+    try:
+        result = send(request, args.runtime_dir or default_runtime(args.mock))
+    except (OSError, ValueError):
+        result = {'ok': False, 'code': 'app_unavailable',
+                  'hint': 'Start the app manually; check the private runtime directory. No request retried.'}
+    print(json.dumps(result, ensure_ascii=False))
+    return 0 if result.get('ok') else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

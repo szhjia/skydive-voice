@@ -1,0 +1,13 @@
+{
+  "name": "skydive-voice",
+  "private": true,
+  "type": "module",
+  "description": "Voice notifications for Skydive on macOS.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "desktop:build": "/usr/bin/python3 -B scripts/build-desktop.py",
+    "desktop:test": "/usr/bin/python3 -B scripts/build-desktop.py --test"
+  },
+  "version": "0.0.1",
+  "license": "MIT"
+}
