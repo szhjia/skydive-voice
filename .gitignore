@@ -7,9 +7,9 @@ __pycache__/
 node_modules/
 .build/
 desktop-resources/
-src-tauri/target/
-src-tauri/gen/
-src-tauri/icons/
+src/desktop/target/
+src/desktop/gen/
+src/desktop/icons/
 dist/
 .task-backups/
 .playwright-cli/

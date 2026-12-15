@@ -10,6 +10,7 @@ from pathlib import Path
 import runpy
 
 ROOT = Path(__file__).resolve().parent.parent
+DESKTOP = ROOT / 'src/desktop'
 
 
 def seal_bundle(bundle, environment, runner=subprocess.run):
@@ -82,17 +83,17 @@ def main():
     if dev:
         env['HOME']=str(home)
         print('Starting Skydive Voice Dev...', flush=True)
-        os.chdir(ROOT)
+        os.chdir(DESKTOP)
         os.execve(cli, dev_command(cli, args.no_watch), env)
     elif args.test or args.check:
-        command=[str(cargo),'test' if args.test else 'check','--features','offline-mock','--offline','--manifest-path',str(ROOT/'src-tauri/Cargo.toml')]
+        command=[str(cargo),'test' if args.test else 'check','--features','offline-mock','--offline','--manifest-path',str(DESKTOP/'Cargo.toml')]
     else:
         command=[str(cli),'build','--bundles','app','--no-sign','--ci']
         if args.mock_app:
             command += ['--debug','--features','offline-mock','--config',json.dumps({
                 'productName':'Skydive Voice Mock','identifier':'com.szhjia.skydive-voice-mock'})]
         command += ['--','--offline']
-    result=subprocess.run(command,cwd=ROOT,env=env)
+    result=subprocess.run(command,cwd=DESKTOP,env=env)
     if result.returncode:
         print('Offline build stopped. No dependencies/tools were downloaded or installed.')
         return result.returncode

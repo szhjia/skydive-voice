@@ -43,6 +43,10 @@ Each preview or dynamic utterance requests one billable response using [gpt-real
 
 ## Run from source
 
+The application lives under `src/`. The Python service in `backend/` serves the UI in `frontend/`. The notification client lives in `cli/`, and `desktop/` contains the Tauri project and its minimal shell page. The desktop development app reads live sources. Builds copy only the required service, client and UI files into `Contents/Resources/voice/`.
+
+Run the commands below from the repository root. The `server.py` and `skydive-voice` links point to the source entry points.
+
 Requires macOS 12.3+ and a working `/usr/bin/python3` (Xcode Command Line Tools). Run `/usr/bin/python3 -B server.py` and open the printed loopback URL. **Save** stores the development key in macOS Keychain separately from the desktop app. Reopen the same browser profile, host and port to reuse it. The browser stores a random identifier, never the API key. Use **Remove** before clearing site data or switching ports. If the identifier is lost, delete the old `com.szhjia.skydive-voice.web` entry in Keychain Access.
 
 Use `--mock` to play a local test tone without calling OpenAI. Mock mode never accesses Keychain. Its Save button is session-only and changing voices does not change the sound.
@@ -68,12 +72,12 @@ The default build is locally signed. Use `--sign "Developer ID Application: …"
 ## Offline checks
 
 ```sh
-node --test tests/*.test.mjs
+pnpm test
 /usr/bin/python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 /usr/bin/python3 -B scripts/build-desktop.py --test
 ```
 
-To test remote audio without an API key, run `/usr/bin/python3 -B tests/run-loopback.py` and open the printed URL. Click **Test voice** to send a 523 Hz tone between two local WebRTC peers. The preview should detect a signal, play once and return to idle. Only this fixture substitutes loopback for local mDNS candidates.
+To test remote audio without an API key, run `/usr/bin/python3 -B tests/integration/run-loopback.py` and open the printed URL. Click **Test voice** to send a 523 Hz tone between two local WebRTC peers. The preview should detect a signal, play once and return to idle. Only this fixture substitutes loopback for local mDNS candidates.
 
 Use the separate Mock app with `./skydive-voice --mock` for local checks. Offline tones cannot verify the real voice, model access, pronunciation or network.
 

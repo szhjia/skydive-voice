@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {VoiceSession,VoiceError,validate,responseEvent,signalCall,messageFor,waitForIce,MODEL,VOICES} from '../realtime.mjs';
-import {mount,browserProfile} from '../app.js';
+import {VoiceSession,VoiceError,validate,responseEvent,signalCall,messageFor,waitForIce,MODEL,VOICES} from '../../src/frontend/realtime.mjs';
+import {mount,browserProfile} from '../../src/frontend/app.js';
 
 const input={apiKey:'offline-test-only',text:'任务已完成。',voice:'marin'};
 const tick=()=>new Promise(r=>setTimeout(r,12));
@@ -177,7 +177,7 @@ test('duplicate completed/drained events do not stop the recorder twice',async()
   assert.equal(h.played,1);assert.equal(h.session.phase,'playing');h.session.stop();
 });
 
-import {messages, resolveLanguage, codexSetup} from '../i18n.mjs';
+import {messages, resolveLanguage, codexSetup} from '../../src/frontend/i18n.mjs';
 test('copying a setup prompt does not depend on credentials, speech or local services',async()=>{
   const doc=fakeDocument(),e=doc.elements,writes=[],requests=[];
   const app=mount(doc,{mock:true,desktop:false,token:'fake-local-token'},{

@@ -50,6 +50,10 @@ fn options(args: impl Iterator<Item = String>) -> Result<(bool, Option<PathBuf>)
     Ok((mock, runtime))
 }
 
+fn development_backend_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../backend")
+}
+
 fn start_backend(
     resources: PathBuf,
     mock: bool,
@@ -212,7 +216,7 @@ fn main() {
         })
         .setup(move |app| {
             let resources = if tauri::is_dev() {
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+                development_backend_dir()
             } else {
                 app.path().resource_dir()?.join("voice")
             };
@@ -305,6 +309,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn development_uses_the_source_service() {
+        let backend = development_backend_dir();
+        assert!(backend.join("server.py").is_file());
+        assert!(backend.join("web_keychain.py").is_file());
+        assert!(backend.join("../frontend/index.html").is_file());
+    }
+
     #[test]
     fn only_loopback_startup_urls() {
         assert!(checked_url("http://127.0.0.1:8765/").is_ok());

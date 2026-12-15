@@ -2,7 +2,14 @@
 """Local notifications with optional connected speech. No auto-start or arbitrary execution."""
 import argparse
 import json
+import sys
 from pathlib import Path
+
+# In the flat app bundle the launcher already adds the shared module directory.
+CLI_DIR = Path(__file__).resolve().parent
+if CLI_DIR.name == 'cli':
+    sys.path.insert(0, str(CLI_DIR.parent / 'backend'))
+
 from notify_service import send, default_runtime
 
 

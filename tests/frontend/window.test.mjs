@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {startWindowDrag} from '../app.js';
+import {startWindowDrag} from '../../src/frontend/app.js';
 
 test('drag only starts on a trusted single left click outside controls', () => {
   let drags = 0, prevented = 0;
@@ -20,7 +20,7 @@ test('drag only starts on a trusted single left click outside controls', () => {
   assert.deepEqual([drags, prevented], [1, 1]);
 });
 
-import {alternatives, placement} from '../pickers.mjs';
+import {alternatives, placement} from '../../src/frontend/pickers.mjs';
 
 test('each menu offers only the remaining values in the original order', () => {
   for (const values of [['en','zh','ja','ko'],['marin','cedar','alloy','sage']]) {

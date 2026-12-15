@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bindCodexSetup} from '../app.js';
-import {codexSetup} from '../i18n.mjs';
+import {bindCodexSetup} from '../../src/frontend/app.js';
+import {codexSetup} from '../../src/frontend/i18n.mjs';
 
 const cli='/Applications/Skydive Voice.app/Contents/Resources/voice/skydive-voice';
 

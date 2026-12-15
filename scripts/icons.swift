@@ -1,10 +1,10 @@
 // Render the same vector for Finder, the Dock and a transparent menu-bar template.
 import AppKit
 
-let folder = URL(fileURLWithPath: "src-tauri/icons", isDirectory: true)
+let folder = URL(fileURLWithPath: "src/desktop/icons", isDirectory: true)
 let set = folder.appendingPathComponent("icon.iconset")
 try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
-let logo = NSImage(contentsOfFile: "sv.svg")!
+let logo = NSImage(contentsOfFile: "src/frontend/sv.svg")!
 logo.isTemplate = false
 
 func render(_ size: Int, template: Bool = false) -> NSBitmapImageRep {

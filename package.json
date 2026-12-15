@@ -5,10 +5,10 @@
   "description": "Voice notifications for Skydive on macOS.",
   "scripts": {
     "tauri": "/usr/bin/python3 -B scripts/build-desktop.py --tauri",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test tests/frontend/*.test.mjs",
     "desktop:build": "/usr/bin/python3 -B scripts/build-desktop.py",
     "desktop:test": "/usr/bin/python3 -B scripts/build-desktop.py --test"
   },
-  "version": "0.0.4",
+  "version": "0.0.5",
   "license": "MIT"
 }

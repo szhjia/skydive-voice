@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pcmToWav,saveClip,bindNotifications} from '../notifications.mjs';
+import {pcmToWav,saveClip,bindNotifications} from '../../src/frontend/notifications.mjs';
 
 const buffer=()=>({length:4800,sampleRate:48000,duration:0.1,numberOfChannels:2,
   getChannelData:()=>Float32Array.from({length:4800},(_,i)=>i%2?0.2:-0.2)});
