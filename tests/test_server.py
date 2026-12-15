@@ -28,7 +28,7 @@ class FakeHTTPS:
         self.request_args = None
         self.closed = False
 
-    def request(self, method, path, body, headers):
+    def request(self, method, path, body=None, headers=None):
         self.request_args = method, path, body, headers
 
     def getresponse(self):
@@ -39,6 +39,28 @@ class FakeHTTPS:
 
 
 class ContractTests(unittest.TestCase):
+    def test_verification_only_reads_the_configured_model(self):
+        model = json.dumps({'object': 'model', 'id': server.MODEL}).encode()
+        for status, body, expected in [
+                (200, model, 200), (200, b'{}', 502), (200, b'bad', 502),
+                (200, b'{"id":"other","object":"model"}', 502),
+                (200, model + b' ' * 16384, 502), (302, model, 502),
+                (401, KEY.encode(), 401), (403, model, 403), (404, model, 404),
+                (429, model, 429), (500, model, 502)]:
+            with self.subTest(status=status, expected=expected):
+                conn = FakeHTTPS(FakeResponse(status, body))
+                with patch('server.http.client.HTTPSConnection', return_value=conn) as factory:
+                    self.assertEqual(server.verify_key(KEY), expected)
+                factory.assert_called_once()
+                self.assertEqual(factory.call_args.args, ('api.openai.com',))
+                self.assertEqual(factory.call_args.kwargs['timeout'], 10)
+                method, path, data, headers = conn.request_args
+                self.assertEqual((method, path, data), ('GET', '/v1/models/' + server.MODEL, None))
+                self.assertEqual(headers['Authorization'], 'Bearer ' + KEY)
+                self.assertTrue(conn.closed)
+        with patch('server.http.client.HTTPSConnection', side_effect=TimeoutError(KEY)):
+            self.assertEqual(server.verify_key(KEY), 502)
+
     def test_official_fixed_call_multipart_and_session(self):
         conn = FakeHTTPS()
         def factory(host, **kwargs):
@@ -96,7 +118,11 @@ class LoopbackTests(unittest.TestCase):
         def upstream(*args):
             self.calls.append(args)
             return 200, {"sdp": "v=0\r\nFAKE-ANSWER"}
-        self.httpd = server.make_server(0, mock=False, upstream=upstream)
+        self.checks = []
+        def verify(key):
+            self.checks.append(key)
+            return 200
+        self.httpd = server.make_server(0, mock=False, upstream=upstream, key_check=verify)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
         self.port = self.httpd.server_port
@@ -125,6 +151,19 @@ class LoopbackTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'Skydive Voice', body)
         self.assertNotIn(b'<textarea', body)
+        self.assertNotIn(b'<label', body)
+        self.assertIn(b'placeholder="OpenAI API key"', body)
+        self.assertIn(b'aria-label="Voice"', body)
+        for control in (b'speak', b'connect', b'sample', b'notification-text', b'toast', b'toast-message'):
+            self.assertIn(b'id="' + control + b'"', body)
+        self.assertEqual(body.count(b'id="sample"'), 1)
+        greeting = body.split(b'</header>', 1)[1].split(b'<section>', 1)[0]
+        self.assertIn(b'class="sample"', greeting)
+        self.assertIn(b'<svg', greeting)
+        self.assertIn(b'id="sample"', greeting)
+        self.assertLess(body.index(b'id="sample"'), body.index(b'id="api-key"'))
+        for control in (b'intro', b'alert-row', b'test-alert', b'save-clip', b'error'):
+            self.assertNotIn(b'id="' + control + b'"', body)
         self.assertEqual(self.request(path='/i18n.mjs')[0], 200)
         self.assertEqual(self.request(path="/pickers.mjs")[0], 200)
         logo_status, logo_headers, logo = self.request(path='/sv.svg')
@@ -160,6 +199,31 @@ class LoopbackTests(unittest.TestCase):
             self.assertEqual(self.request("POST", "/api/call", {"apiKey": KEY, "sdp": OFFER, "voice": "marin"})[0], 409)
         self.assertEqual(self.calls, [])
         self.assertTrue(json.loads(self.request(path="/mode.json")[2])["mock"])
+        self.assertEqual(self.request('POST', '/api/verify', {'apiKey': KEY})[0], 409)
+        self.assertEqual(self.checks, [])
+
+    def test_memory_only_verification_is_explicit_and_does_not_create_a_call(self):
+        for headers in [{'Origin': 'null'}, {'X-Local-Token': 'wrong'}]:
+            self.assertEqual(self.request('POST', '/api/verify', {'apiKey': KEY}, headers)[0], 403)
+        for data in [{'clear': True}, {'apiKey': 'bad key'}, {'apiKey': KEY, 'extra': True}]:
+            self.assertEqual(self.request('POST', '/api/verify', data)[0], 400)
+        self.assertEqual(self.checks, [])
+        self.assertEqual(self.request('POST', '/api/verify', {'apiKey': KEY})[2], b'{"verified": true}')
+        self.assertEqual(self.checks, [KEY])
+        self.assertEqual(self.calls, [])
+
+    def test_rejected_save_never_overwrites_a_key(self):
+        from unittest.mock import Mock
+        vault = self.httpd.keychain = Mock()
+        self.assertEqual(self.request('POST', '/api/verify', {'apiKey': KEY})[0], 409)
+        for expected in (401, 403, 404, 429, 502):
+            self.httpd.key_check = Mock(return_value=expected)
+            status, _, body = self.request('POST', '/api/key', {'apiKey': KEY})
+            self.assertEqual(status, expected)
+            self.assertEqual(json.loads(body), {'code': 'verification_failed'})
+            self.httpd.key_check.assert_called_once_with(KEY)
+        vault.request.assert_not_called()
+        self.assertEqual(self.calls, [])
 
     def test_private_parent_keychain_and_mock_isolation(self):
         from unittest.mock import Mock
@@ -173,6 +237,7 @@ class LoopbackTests(unittest.TestCase):
             self.assertEqual(self.request('POST','/api/key',payload)[0],400)
         self.assertEqual(self.request('POST','/api/key',{'apiKey':KEY},{'Origin':'null'})[0],403)
         self.assertEqual(self.request('GET','/api/key',headers=headers)[0],404)
+        self.assertEqual(self.checks, [])
         self.assertEqual(self.request('POST','/api/key',{'apiKey':KEY})[2],b'{"saved": true}')
         self.assertTrue(json.loads(self.request(path='/mode.json',headers=headers)[2])['saved'])
         self.assertEqual(self.calls, [])
@@ -193,10 +258,62 @@ class LoopbackTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in vault.request.call_args_list],
                          ['status','save','status','use','clear','use'])
         self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.checks, [KEY])
 
-    def test_web_has_no_key_storage_route(self):
+    def test_web_without_a_vault_rejects_key_storage(self):
         self.assertEqual(self.request('POST','/api/key',{'apiKey':KEY})[0],409)
         self.assertEqual(self.calls, [])
+
+    def test_development_key_is_isolated_by_profile_and_never_returned(self):
+        from unittest.mock import Mock
+        items = {}
+        def operate(profile, op, value):
+            if op == 'status':
+                return profile in items
+            if op == 'use':
+                if profile not in items:
+                    raise OSError()
+                return items[profile]
+            if op == 'save':
+                items[profile] = value
+            elif op == 'clear':
+                items.pop(profile, None)
+            return True
+        vault = self.httpd.web_keychain = Mock()
+        vault.request.side_effect = operate
+        first = {'X-Voice-Profile': 'a' * 64}
+        second = {'X-Voice-Profile': 'b' * 64}
+        offer = {'sdp': OFFER, 'voice': 'marin'}
+        def mode(headers):
+            status, _, body = self.request(path='/mode.json', headers=headers)
+            self.assertEqual(status, 200)
+            self.assertNotIn(KEY.encode(), body)
+            return json.loads(body)
+        self.assertFalse(mode({})['saved'])
+        self.assertTrue(mode({})['webKeychain'])
+        for headers in [{}, {'X-Voice-Profile':'bad'}, dict(first, Origin='null'),
+                        dict(first, **{'X-Local-Token':'wrong'})]:
+            self.assertNotEqual(self.request('POST','/api/key',{'apiKey':KEY},headers)[0],200)
+        vault.request.assert_not_called()
+        self.assertEqual(self.checks, [])
+        self.assertEqual(self.request('POST','/api/key',{'apiKey':KEY},first)[2],b'{"saved": true}')
+        self.assertEqual(self.checks, [KEY])
+        with patch.object(self.httpd, 'key_check', return_value=401):
+            self.assertEqual(self.request('POST','/api/key',{'apiKey':'rejected'},first)[0],401)
+        self.assertTrue(mode(first)['saved'])
+        self.assertFalse(mode(second)['saved'])
+        self.assertEqual(self.request('POST','/api/call',offer,second)[0],503)
+        self.assertEqual(self.request('POST','/api/call',dict(offer,apiKey=KEY),first)[0],400)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.request('POST','/api/call',offer,first)[0],200)
+        self.assertEqual(self.calls, [(KEY,OFFER,'marin')])
+        self.assertEqual(self.request('POST','/api/key',{'clear':True},first)[2],b'{"saved": false}')
+        self.assertFalse(mode(first)['saved'])
+        vault.reset_mock()
+        self.httpd.mock = True
+        self.assertNotIn('keychain',mode(first))
+        self.assertEqual(self.request('POST','/api/key',{'apiKey':KEY},first)[0],409)
+        vault.request.assert_not_called()
 
     def test_private_pipe_fails_closed_on_malformed_reply(self):
         output = io.BytesIO()

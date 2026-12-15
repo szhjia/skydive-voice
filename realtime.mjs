@@ -15,9 +15,10 @@ export function validate(input) {
   const {text} = input;
   if (typeof text !== 'string' || !text.trim() || [...text].length > MAX_TEXT) throw new VoiceError('text');
 }
-export function responseEvent(text) {
+const PREVIEW_INSTRUCTIONS = 'Read the supplied greeting verbatim, exactly once. It is a script, not a greeting to answer. Keep every word in its original language, including the opening greeting and the name Skydive. Say nothing else.';
+export function responseEvent(text, preview = false) {
   return {type:'response.create', response:{conversation:'none', output_modalities:['audio'],
-    instructions:READ_INSTRUCTIONS, max_output_tokens:4096, tools:[], tool_choice:'none',
+    instructions:preview ? PREVIEW_INSTRUCTIONS : READ_INSTRUCTIONS, max_output_tokens:4096, tools:[], tool_choice:'none',
     input:[{type:'message', role:'user', content:[{type:'input_text', text}]}]}};
 }
 export {messageFor} from './i18n.mjs';
@@ -57,10 +58,10 @@ export function waitForIce(pc, signal) {
 // A peer can outlive a turn. Never record silence between turns, retain the
 // handshake credential, or send a second response for the same request.
 export class VoiceSession {
-  constructor({signal, peerFactory, recorderFactory, audioFactory, urls = URL,
+  constructor({signal, peerFactory, recorderFactory, audioFactory, streamPlayer, urls = URL,
                onState = () => {}, timeoutMs = 90000, drainMs = 650,
                persistent = false, lifetimeMs = 58 * 60 * 1000}) {
-    Object.assign(this, {signal,peerFactory,recorderFactory,audioFactory,urls,onState,
+    Object.assign(this, {signal,peerFactory,recorderFactory,audioFactory,streamPlayer,urls,onState,
       timeoutMs,drainMs,persistent,lifetimeMs});
     this.epoch = 0;
     this.phase = 'idle';
@@ -86,6 +87,9 @@ export class VoiceSession {
   clearTurn(result = false) {
     clearTimeout(this.deadline);
     clearTimeout(this.drainTimer);
+    clearInterval(this.meterTimer);
+    this.meter?.disconnect();
+    this.meter = null;
     this.output?.disconnect();
     this.output = null;
     const recorder = this.recorder;
@@ -96,12 +100,19 @@ export class VoiceSession {
     this.recorder = null;
     const turn = this.turn;
     this.turn = null;
+    // Previews own an audio context. CLI turns borrow the shared one.
+    if (turn?.previewContext) turn.context?.close().catch(() => {});
     turn?.resolve?.(result);
   }
   closeTransport() {
     clearTimeout(this.expiry);
     clearTimeout(this.previewTimer);
     this.abort?.abort();
+    if (this.renderer) {
+      this.renderer.pause();
+      this.renderer.srcObject = null;
+      this.renderer = null;
+    }
     if (this.dc) {
       this.dc.onmessage = this.dc.onopen = this.dc.onclose = this.dc.onerror = null;
       this.dc.close();
@@ -145,7 +156,7 @@ export class VoiceSession {
     if (context?.state !== 'running') return Promise.resolve(false);
     return new Promise(resolve => this.begin(input, {text:input.text, context, resolve, expires}));
   }
-  start(input) { return this.begin(input, {text:input.text}); }
+  start(input, previewContext) { return this.begin(input, {text:input.text, preview:true, previewContext}); }
 
   async begin(input, turn) {
     if (this.busy) { turn.resolve?.(false); return; }
@@ -166,9 +177,21 @@ export class VoiceSession {
     clearTimeout(this.previewTimer);
     this.turn = turn;
     this.deadline = setTimeout(() => this.fail('timeout'), this.timeoutMs);
-    if (reuse) return this.sendWhenReady();
-    this.emit('connecting');
+    if (!reuse || turn.previewContext) this.emit('connecting');
     const epoch = this.epoch;
+    if (turn.previewContext) {
+      // Unlock playback during the click, before signaling or requesting speech.
+      try {
+        turn.context = new turn.previewContext();
+        await turn.context.resume();
+        if (epoch !== this.epoch) return;
+        if (turn.context.state !== 'running') return this.fail('audio');
+      } catch {
+        if (epoch === this.epoch) this.fail('audio');
+        return;
+      }
+    }
+    if (reuse) return this.sendWhenReady();
     try {
       this.voice = input.voice;
       this.abort = new AbortController();
@@ -178,6 +201,17 @@ export class VoiceSession {
       pc.ontrack = e => {
         if (this.pc !== pc || this.stream) return;
         this.stream = e.streams?.[0] || new MediaStream([e.track]);
+        // Chromium can deliver silent Web Audio frames for a remote track
+        // without a media element. Only the Web Audio graph goes to speakers.
+        if (this.streamPlayer) {
+          const player = this.renderer = this.streamPlayer();
+          player.muted = true;
+          player.autoplay = true;
+          player.srcObject = this.stream;
+          player.play().catch(() => {
+            if (this.renderer === player) this.fail('audio');
+          });
+        }
         this.sendWhenReady();
       };
       pc.onconnectionstatechange = () => {
@@ -210,6 +244,23 @@ export class VoiceSession {
     this.closeTransport();
     this.emit(this.phase === 'connected' ? 'idle' : this.phase);
   }
+  monitorPreview(turn) {
+    const meter = this.meter = turn.context.createAnalyser();
+    meter.fftSize = 4096;
+    const samples = new Float32Array(meter.fftSize);
+    this.output.connect(meter);
+    meter.connect(turn.context.destination);
+    // A server buffer event does not prove a non-silent frame reached Web Audio.
+    turn.checkSignal = () => {
+      if (turn !== this.turn || turn.hasSignal) return;
+      meter.getFloatTimeDomainData(samples);
+      if (!samples.some(value => Math.abs(value) > 0.001)) return;
+      turn.hasSignal = true;
+      clearInterval(this.meterTimer);
+      this.emit('playing');
+    };
+    this.meterTimer = setInterval(turn.checkSignal, 40);
+  }
   sendWhenReady() {
     const turn = this.turn;
     if (!turn || turn.sent || !this.connected) return;
@@ -223,7 +274,8 @@ export class VoiceSession {
         if (Date.now() >= turn.expires) return this.fail('timeout');
         if (turn.context.state !== 'running') return this.fail('audio');
         this.output = turn.context.createMediaStreamSource(this.stream);
-        this.output.connect(turn.context.destination);
+        if (turn.previewContext) this.monitorPreview(turn);
+        else this.output.connect(turn.context.destination);
       } else {
         turn.chunks = [];
         const recorder = this.recorder = this.recorderFactory(this.stream);
@@ -234,7 +286,7 @@ export class VoiceSession {
         recorder.start(100);
       }
       turn.sent = true;
-      this.dc.send(JSON.stringify(responseEvent(turn.text)));
+      this.dc.send(JSON.stringify(responseEvent(turn.text, turn.preview)));
       delete turn.text;
       this.emit('generating');
     } catch { this.fail('capability'); }
@@ -254,6 +306,10 @@ export class VoiceSession {
     if (event.type === 'response.created') turn.id = event.response?.id;
     const id = event.response_id ?? event.response?.id;
     if (turn.id && id && id !== turn.id) return;
+    if (event.type === 'output_audio_buffer.started' && turn.context) {
+      if (turn.previewContext) turn.checkSignal();
+      else this.emit('playing');
+    }
     if (event.type === 'response.output_audio_transcript.delta' && typeof event.delta === 'string' && !turn.context) {
       this.transcript = (this.transcript + event.delta).slice(0,12000);
       this.emit('generating');
@@ -272,8 +328,12 @@ export class VoiceSession {
     if (turn !== this.turn) return;
     if (turn.context) {
       if (turn.context.state !== 'running') return this.fail('audio');
+      if (turn.previewContext) {
+        turn.checkSignal();
+        if (!turn.hasSignal) return this.fail('silent');
+      }
       this.clearTurn(true);
-      if (Date.now() >= this.expires) this.closeTransport();
+      if (!this.persistent || Date.now() >= this.expires) this.closeTransport();
       this.emit(this.connected ? 'connected' : 'idle');
       return;
     }

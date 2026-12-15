@@ -1,0 +1,13 @@
+"""Serve the offline browser test with two local WebRTC peers."""
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import server
+
+if __name__ == '__main__':
+    # No production route or packaged resource exposes this fixture.
+    server.STATIC['/mock.mjs'] = ('tests/webrtc-loopback.mjs', 'text/javascript; charset=utf-8')
+    sys.argv = ['server.py', '--mock', '--port', '0']
+    server.main()

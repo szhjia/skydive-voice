@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {VoiceSession,VoiceError,validate,responseEvent,signalCall,messageFor,waitForIce,MODEL,VOICES} from '../realtime.mjs';
-import {mount} from '../app.js';
+import {mount,browserProfile} from '../app.js';
 
 const input={apiKey:'offline-test-only',text:'任务已完成。',voice:'marin'};
 const tick=()=>new Promise(r=>setTimeout(r,12));
@@ -106,16 +106,23 @@ test('audio decoder errors release object URL',async()=>{
 });
 
 function fakeDocument(){
-  const ids=['live','connect','connection','alert-row','alert-text','test-alert','mode','language','intro','key-label','save','clear','voice-label','sample','api-key','voice','speak','save-clip','status','error','notification-text'];
+  const ids=['toast','toast-message','live','connect','connection','mode','language','save','clear','sample','api-key','voice','speak','status','notification-text'];
   const elements=Object.fromEntries(ids.map(id=>[id,{value:'',disabled:false,hidden:false,textContent:'',listeners:{},addEventListener(name,fn){this.listeners[name]=fn;},fire(name,event={}){return this.listeners[name]?.(event);}}]));
   elements.live.classList={toggle(){}};
-  elements.language.setAttribute=()=>{};
+  elements.toast.classList={toggle(name,on){elements.toast[name]=on;}};
+  for (const id of ['language','api-key','voice']) {
+    elements[id].setAttribute=(name,value)=>{elements[id][name]=value;};
+  }
   elements.voice.append=()=>{};
   return {elements,documentElement:{},createElement:()=>({}),getElementById:id=>elements[id]};
 }
 test('UI load/input/select/Enter and synthetic clicks never trigger real transport; clear/dispose reset key',async()=>{
   const doc=fakeDocument();const h=harness();
   const tool=mount(doc,{mock:false,token:'fake-local-token'},{signal:h.session.signal,peerFactory:h.session.peerFactory,
+    notificationFetch:async(url,opts)=>{
+      assert.equal(url,'/api/verify');assert.equal(JSON.parse(opts.body).apiKey,input.apiKey);
+      return Response.json({verified:true});
+    },
     recorderFactory:h.session.recorderFactory,audioFactory:h.session.audioFactory,urls:h.session.urls});
   const e=doc.elements;e['api-key'].value=input.apiKey;
   e['api-key'].fire('input');e.voice.fire('change');e['api-key'].fire('keydown',{key:'Enter'});e.speak.fire('click',{isTrusted:false});await tick();
@@ -139,10 +146,15 @@ test('ICE gathering waits for completion and cancellation releases listeners',as
 });
 test('a personal click starts only the injected fake transport; duplicate click and field changes do not',async()=>{
   const previousPC=globalThis.RTCPeerConnection,previousRecorder=globalThis.MediaRecorder;
-  globalThis.RTCPeerConnection=class {};globalThis.MediaRecorder=class {};
+  globalThis.RTCPeerConnection=class {};globalThis.MediaRecorder=undefined;
   const h=harness(),doc=fakeDocument();let tool;
   try {
     tool=mount(doc,{mock:false,token:'fake-local-token'},{signal:h.session.signal,peerFactory:h.session.peerFactory,
+      Context:PreviewContext,streamPlayer:fakeStreamPlayer,
+      notificationFetch:async(url,opts)=>{
+        assert.equal(url,'/api/verify');assert.equal(JSON.parse(opts.body).apiKey,input.apiKey);
+        return Response.json({verified:true});
+      },
       recorderFactory:h.session.recorderFactory,audioFactory:h.session.audioFactory,urls:h.session.urls});
     doc.elements['api-key'].value=input.apiKey;
     doc.elements['api-key'].fire('input');
@@ -172,17 +184,18 @@ test('language negotiation, translations and fixed localized samples',()=>{
   assert.equal(messages.zh.sample,'Hi，我是你的 Skydive 语音助手。');
   for(const t of Object.values(messages)){
     assert.ok(t.sample.includes('Skydive'));
-    assert.notEqual(t.sample,t.alert);
+    assert.notEqual(t.mock,t.cost);
+    for (const id of ['intro','alert','preview','use','used']) assert.equal(Object.hasOwn(t,id),false);
   }
 });
 test('desktop credentials remain native and only a direct click sends the fixed translated sample',async()=>{
   const prior=[globalThis.RTCPeerConnection,globalThis.MediaRecorder];
-  globalThis.RTCPeerConnection=class {};globalThis.MediaRecorder=class {};
+  globalThis.RTCPeerConnection=class {};globalThis.MediaRecorder=undefined;
   const h=harness(),doc=fakeDocument(),e=doc.elements,posts=[];
   let call,tool;
   try {
     tool=mount(doc,{keychain:true,saved:true,desktop:true,mock:false,token:'local'},{
-      drainMs:0,languages:['ja-JP'],signal:async args=>{call=args;return 'v=0\r\nFAKE';},
+      Context:PreviewContext,streamPlayer:fakeStreamPlayer,drainMs:0,languages:['ja-JP'],signal:async args=>{call=args;return 'v=0\r\nFAKE';},
       peerFactory:h.session.peerFactory,recorderFactory:h.session.recorderFactory,
       audioFactory:h.session.audioFactory,urls:h.session.urls,
       notificationFetch:async(url,opts)=>{
@@ -196,26 +209,55 @@ test('desktop credentials remain native and only a direct click sends the fixed 
       }
     });
     assert.equal(e.language.value,'ja');
+    assert.equal(e.sample.textContent,messages.ja.sample);
+    assert.equal(e['api-key'].placeholder,messages.ja.stored);
+    assert.equal(e['api-key']['aria-label'],messages.ja.key);
+    assert.equal(e.voice['aria-label'],messages.ja.voice);
+    assert.equal(e.mode.textContent,messages.ja.cost);
     assert.equal(e['api-key'].value,'');
     assert.equal(e.speak.disabled,false);
     e.language.value='ko';e.language.fire('change');
+    assert.equal(e.sample.textContent,messages.ko.sample);
     e.voice.value='ash';await e.voice.fire('change');
     e.speak.fire('click',{isTrusted:false});assert.equal(call,undefined);
     e.speak.fire('click',{isTrusted:true});await tick();h.ready();
     assert.equal(call.apiKey,undefined);
     assert.equal(call.voice,'ash');
     assert.equal(h.sent[0].response.input[0].content[0].text,messages.ko.sample);
-    h.done();await tick();tool.session.audio.onended();
-    assert.equal(e['alert-row'].hidden,false);
-    assert.equal(e['save-clip'].hidden,true);
-    await e['save-clip'].fire('click',{isTrusted:true});
+    assert.equal(h.sent[0].response.input[0].content[0].text,e.sample.textContent);
+    assert.equal(tool.session.turn.context.started,1);
+    assert.equal(tool.session.recorder,null);
+    h.event({type:'output_audio_buffer.started'});
+    assert.equal(tool.session.phase,'playing');
+    h.done();await tick();
+    assert.equal(tool.session.blob,null);assert.equal(h.closed,0);
+    assert.equal(tool.session.phase,'connected');
+    assert.equal(e.status.textContent,'');
+    assert.equal(e.speak.textContent,messages.ko.test);
+    assert.equal(e.mode.textContent,messages.ko.cost);
+    assert.equal(e.connect.disabled,false);
+    assert.equal(h.sent.length,1);
     assert.equal(posts.length,0);
-    e['test-alert'].fire('click',{isTrusted:true});await tick();h.ready();
-    assert.equal(h.sent[1].response.input[0].content[0].text,messages.ko.alert);
-    h.done();await tick();tool.session.audio.onended();
-    assert.equal(e['save-clip'].hidden,false);
+    e.speak.fire('click',{isTrusted:true});await tick();
+    assert.equal(h.sent.length,2);
+    assert.equal(h.closed,0);
+    assert.equal(h.sent[1].response.input[0].content[0].text,messages.ko.sample);
+    assert.equal(tool.session.turn.context.started,1);
+    assert.equal(tool.session.recorder,null);
+    h.event({type:'output_audio_buffer.started'});
+    assert.equal(tool.session.phase,'playing');
+    h.done();await tick();
+    assert.equal(tool.session.blob,null);assert.equal(h.closed,0);
+    assert.equal(posts.length,0);
     await e.clear.fire('click',{isTrusted:true});
     assert.equal(e.speak.disabled,true);
+    for (const lang of ['en','zh','ja','ko']) {
+      e.language.value=lang;e.language.fire('change');
+      assert.equal(e['api-key'].placeholder,messages[lang].key);
+      assert.equal(e['api-key']['aria-label'],messages[lang].key);
+      assert.equal(e.voice['aria-label'],messages[lang].voice);
+    }
+    assert.equal(messages.zh.key,'OpenAI API 密钥');
     e['api-key'].value=input.apiKey;e['api-key'].fire('input');
     await e.save.fire('click',{isTrusted:false});assert.equal(posts.length,1);
     await e.save.fire('click',{isTrusted:true});
@@ -232,6 +274,79 @@ function streamOutput() {
     }
   };
 }
+
+function fakeStreamPlayer() {
+  return {async play(){this.playing=true;},pause(){this.playing=false;}};
+}
+
+class PreviewContext {
+  createAnalyser() {
+    return {connect(){},disconnect(){},getFloatTimeDomainData:buffer=>{buffer[0]=this.silent?0:0.01;}};
+  }
+  constructor() { Object.assign(this,streamOutput()); }
+  async resume() { this.state='running'; }
+  async close() { this.state='closed'; }
+}
+
+test('web preview streams the exact visible Chinese greeting once, without recording or decoding a file',async()=>{
+  const h=harness(),doc=fakeDocument(),e=doc.elements;
+  const prior=globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection=class {};
+  const app=mount(doc,{mock:false,keychain:true,saved:true,desktop:false,token:'fake'},{
+    languages:['zh-CN'],Context:PreviewContext,streamPlayer:fakeStreamPlayer,drainMs:0,signal:h.session.signal,
+    peerFactory:h.session.peerFactory,recorderFactory:()=>assert.fail('must not record'),
+    audioFactory:()=>assert.fail('must not replay a blob')
+  });
+  try {
+    await e.speak.fire('click',{isTrusted:true});
+    const context=app.session.turn.context;
+    assert.equal(h.calls,1);
+    h.ready();
+    assert.equal(context.started,1);
+    assert.equal(h.sent.length,1);
+    assert.equal(e.sample.textContent,'Hi，我是你的 Skydive 语音助手。');
+    assert.equal(h.sent[0].response.input[0].content[0].text,e.sample.textContent);
+    assert.match(h.sent[0].response.instructions,/verbatim/);
+    h.event({type:'output_audio_buffer.started'});
+    assert.equal(e.status.textContent,messages.zh.playing);
+    h.done();await tick();
+    assert.equal(context.ended,1);assert.equal(context.state,'closed');
+    assert.equal(h.closed,1);assert.equal(h.stoppedTracks,1);
+    assert.equal(app.session.phase,'idle');assert.equal(app.session.blob,null);
+    assert.equal(e.status.textContent,'');assert.equal(e.speak.textContent,messages.zh.test);
+    assert.equal(h.sent.length,1);
+  } finally {app.dispose();globalThis.RTCPeerConnection=prior;}
+});
+
+test('stopping during audio activation prevents a late speech request',async()=>{
+  const h=harness();
+  let resume,closed=0;
+  class Deferred extends PreviewContext {
+    resume(){return new Promise(resolve=>resume=resolve);}
+    async close(){closed++;}
+  }
+  const start=h.session.start(input,Deferred);
+  h.session.stop();resume();await start;
+  assert.equal(closed,1);assert.equal(h.calls,0);assert.equal(h.session.phase,'idle');
+});
+
+test('web playback failure only displays a localized two-second toast, without sending a request',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const doc=fakeDocument(),e=doc.elements,h=harness();
+  class Denied extends PreviewContext { async resume(){throw new Error(input.apiKey);} }
+  const app=mount(doc,{mock:true,desktop:false,token:'fake'},{
+    languages:['zh'],Context:Denied,signal:h.session.signal,peerFactory:h.session.peerFactory
+  });
+  try {
+    await e.speak.fire('click',{isTrusted:true});
+    assert.equal(h.calls,0);assert.equal(e.status.textContent,'');
+    assert.equal(e.toast.failed,true);assert.equal(e.toast.hidden,false);
+    assert.equal(e['toast-message'].textContent,'无法播放这段音频。');
+    assert.equal(e.speak.textContent,messages.zh.test);
+    t.mock.timers.tick(2000);
+    assert.equal(e.toast.hidden,true);assert.equal(e['toast-message'].textContent,'');
+  } finally {app.dispose();}
+});
 test('prewarm without inference, then stream two independent turns with one signaling call',async()=>{
   const h=harness({persistent:true}), output=streamOutput();
   try {
@@ -293,7 +408,7 @@ test('desktop speech is opt-in and Disconnect releases the peer and local listen
   }
   let turns=0;
   const tool=mount(doc,{mock:true,desktop:true,token:'local',voice:'sage'},{
-    Context,languages:['en'],drainMs:0,signal:h.session.signal,peerFactory:h.session.peerFactory,
+    Context,streamPlayer:fakeStreamPlayer,languages:['en'],drainMs:0,signal:h.session.signal,peerFactory:h.session.peerFactory,
     notificationFetch:async(url,opts)=>{
       if(url==='/api/notifications')return Response.json({items:[]});
       assert.equal(url,'/api/live');
@@ -309,6 +424,7 @@ test('desktop speech is opt-in and Disconnect releases the peer and local listen
   });
   try {
     assert.equal(e.voice.value,'sage');
+    assert.equal(e.mode.textContent,'Demo · Test tone only');
     await e.connect.fire('click',{isTrusted:false});assert.equal(h.calls,0);
     const listener=e.connect.fire('click',{isTrusted:true});
     await tick();h.ready();await tick();
@@ -331,5 +447,178 @@ test('a stale CLI job cannot start billable speech after a delayed handshake',as
     assert.equal(await result,false);
     assert.equal(h.sent.length,0);
     assert.equal(h.closed,1);
+  } finally {h.session.stop();}
+});
+
+test('development Save persists only the profile and a later page signals without an API key',async()=>{
+  const storage = new Map();
+  const browser = {localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
+    crypto:{getRandomValues:bytes=>bytes.fill(41)}};
+  const mode={keychain:true,webKeychain:true,saved:false,mock:false,desktop:false,token:'fake'};
+  const requests=[];
+  const doc=fakeDocument(),profile=browserProfile(browser);
+  assert.deepEqual(profile.headers(),{});
+  const notificationFetch=async(url,opts)=>{
+    requests.push({url,...opts});
+    if(url==='/api/key')return Response.json({saved:!JSON.parse(opts.body).clear});
+    assert.equal(url,'/api/call');
+    return Response.json({sdp:'v=0\r\nFAKE-ANSWER'});
+  };
+  const first=mount(doc,mode,{profile,notificationFetch,languages:['en']});
+  doc.elements['api-key'].value=input.apiKey;
+  await doc.elements.save.fire('click',{isTrusted:false});
+  assert.equal(requests.length,0);assert.equal(storage.size,0);
+  await doc.elements.save.fire('click',{isTrusted:true});
+  assert.equal(requests[0].url,'/api/key');
+  assert.equal(doc.elements['api-key'].value,'');
+  assert.equal(doc.elements['api-key'].placeholder,messages.en.stored);
+  assert.deepEqual([...storage.values()],['29'.repeat(32)]);
+  first.dispose();
+  const h=harness(), second=fakeDocument();
+  const next=mount(second,{...mode,saved:true},{streamPlayer:fakeStreamPlayer,profile:browserProfile(browser),notificationFetch,
+    peerFactory:h.session.peerFactory,recorderFactory:h.session.recorderFactory});
+  try {
+    assert.equal(second.elements.speak.disabled,false);
+    assert.equal(second.elements['api-key'].value,'');
+    assert.equal(requests.length,1);
+    await next.session.start({useKeychain:true,voice:'cedar',text:'mock'});
+    assert.equal(requests[1].url,'/api/call');
+    assert.deepEqual(JSON.parse(requests[1].body),{voice:'cedar',sdp:'v=0\r\nFAKE-OFFER'});
+    next.session.stop();
+    await second.elements.clear.fire('click',{isTrusted:true});
+    assert.deepEqual(JSON.parse(requests[2].body),{clear:true});
+    assert.equal(second.elements.speak.disabled,true);
+    for(const req of requests)assert.equal(req.headers['X-Voice-Profile'],'29'.repeat(32));
+  } finally { next.dispose(); }
+});
+
+test('blocked browser storage does not claim the key was saved',async()=>{
+  const doc=fakeDocument(), e=doc.elements;
+  const profile=browserProfile({get localStorage(){throw new Error('blocked');}});
+  assert.deepEqual(profile.headers(),{});
+  let requests=0;
+  const app=mount(doc,{keychain:true,webKeychain:true,mock:false,token:'fake'},
+    {profile,notificationFetch:async()=>{requests++;},languages:['en']});
+  try {
+    e['api-key'].value=input.apiKey;
+    await e.save.fire('click',{isTrusted:true});
+    assert.equal(requests,0);
+    assert.equal(e.toast.hidden,false);assert.equal(e['toast-message'].textContent,messages.en.storage);
+    assert.equal(e.clear.hidden,true);
+    assert.equal(e.speak.disabled,true);
+  } finally {app.dispose();}
+});
+
+test('failed Keychain writes show a redacted message and editing clears it',async()=>{
+  const doc=fakeDocument(),e=doc.elements;
+  const app=mount(doc,{keychain:true,webKeychain:true,mock:false,token:'fake'},
+    {profile:{headers:()=>({'X-Voice-Profile':'1'.repeat(64)})},languages:['en'],
+      notificationFetch:async()=>Response.json({code:'keychain',private:input.apiKey},{status:503})});
+  try {
+    e['api-key'].value=input.apiKey;
+    e['api-key'].fire('input');
+    await e.save.fire('click',{isTrusted:true});
+    assert.equal(e.toast.hidden,false);
+    assert.equal(e.toast.failed,true);
+    assert.equal(e['toast-message'].textContent,messages.en.keychain);
+    assert.equal(e.speak.disabled,true);
+    e['api-key'].fire('input');
+    assert.equal(e.toast.hidden,true);
+    assert.equal(e['toast-message'].textContent,'');
+  } finally { app.dispose(); }
+});
+
+test('Save verifies once before enabling speech, rejects a bad replacement and dismisses the latest toast',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const doc=fakeDocument(),e=doc.elements;
+  let finish,checks=0;
+  const app=mount(doc,{keychain:true,mock:false,desktop:true,token:'local',saved:false},{
+    languages:['zh'],
+    notificationFetch:async url=>{
+      if(url==='/api/notifications')return Response.json({items:[]});
+      assert.equal(url,'/api/key');checks++;
+      return new Promise(resolve=>finish=resolve);
+    }
+  });
+  const type=value=>{e['api-key'].value=value;e['api-key'].fire('input');};
+  const save=()=>e.save.fire('click',{isTrusted:true});
+  try {
+    assert.equal(e.speak.disabled,true);assert.equal(e.connect.disabled,true);
+    type('bad value');await save();
+    assert.equal(checks,0);assert.equal(e.toast.failed,true);
+    assert.equal(e['toast-message'].textContent,messages.zh.invalid);
+    type(input.apiKey);
+    const pending=save();await save();
+    assert.equal(checks,1);assert.equal(e.save.textContent,messages.zh.checking);
+    assert.equal(e.speak.disabled,true);assert.equal(e.connect.disabled,true);
+    finish(Response.json({saved:true}));await pending;
+    assert.equal(e.speak.disabled,false);assert.equal(e.connect.disabled,false);
+    assert.equal(e.toast.failed,false);assert.equal(e['toast-message'].textContent,messages.zh.verified);
+    t.mock.timers.tick(1999);assert.equal(e.toast.hidden,false);
+    t.mock.timers.tick(1);assert.equal(e.toast.hidden,true);
+    type('wrong');const rejected=save();
+    finish(Response.json({code:'verification_failed',detail:input.apiKey},{status:401}));await rejected;
+    assert.equal(e['toast-message'].textContent,messages.zh.auth);
+    assert.equal(e.toast.failed,true);assert.equal(e.speak.disabled,true);assert.equal(e.connect.disabled,true);
+    t.mock.timers.tick(2000);assert.equal(e.toast.hidden,true);
+    type('');assert.equal(e['api-key'].placeholder,messages.zh.stored);
+    assert.equal(e.speak.disabled,false);assert.equal(e.connect.disabled,false);
+  } finally {app.dispose();}
+});
+
+test('mock mode never verifies a real key and gives demo-only feedback',async()=>{
+  const doc=fakeDocument(),e=doc.elements;
+  const app=mount(doc,{mock:true,desktop:false,token:'fake'},{languages:['en'],
+    notificationFetch:async()=>assert.fail('mock must stay offline')});
+  try {
+    e['api-key'].value=input.apiKey;e['api-key'].fire('input');
+    await e.save.fire('click',{isTrusted:true});
+    assert.equal(e['toast-message'].textContent,messages.en.demoSaved);
+    assert.equal(e['api-key'].placeholder,messages.en.session);
+  } finally {app.dispose();}
+});
+
+test('a silent remote stream never claims playback even after a server started event',async()=>{
+  const h=harness({persistent:true});
+  const player=fakeStreamPlayer();
+  h.session.streamPlayer=()=>player;
+  await h.session.start(input, PreviewContext);
+  const context=h.session.turn.context;
+  context.silent=true;
+  assert.equal(player.playing,true);
+  assert.equal(player.srcObject,h.session.stream);
+  assert.equal(player.muted,true);
+  h.ready();
+  h.event({type:'output_audio_buffer.started'});
+  assert.equal(h.session.phase,'generating');
+  h.done();await tick();
+  assert.equal(h.states.at(-1).code,'silent');
+  assert.equal(h.states.some(state=>state.phase==='playing'),false);
+  assert.equal(player.playing,false);assert.equal(player.srcObject,null);
+  assert.equal(context.state,'closed');assert.equal(h.calls,1);
+  assert.equal(h.sent.length,1);assert.equal(h.closed,1);
+});
+
+test('streamed desktop previews reuse a peer with CLI speech and release only their own audio resources',async()=>{
+  const h=harness({persistent:true}),cli=streamOutput();
+  let players=0;
+  h.session.streamPlayer=()=>{players++;return fakeStreamPlayer();};
+  try {
+    const connect=h.session.connect(input);await tick();h.ready();await connect;
+    for(let i=0;i<2;i++){
+      await h.session.start(input,PreviewContext);
+      const context=h.session.turn.context;
+      assert.equal(context.started,1);
+      h.done();await tick();
+      assert.equal(context.state,'closed');assert.equal(h.session.phase,'connected');
+      const speak=h.session.speak(input,cli);h.done();assert.equal(await speak,true);
+      assert.equal(cli.state,'running');
+    }
+    assert.equal(h.calls,1);assert.equal(players,1);assert.equal(h.sent.length,4);
+    assert.equal(cli.started,2);assert.equal(cli.ended,2);
+    assert.equal(h.played,0);
+    await h.session.start({...input,voice:'sage'},PreviewContext);
+    assert.equal(h.calls,2);assert.equal(h.closed,1);
+    assert.equal(players,2);h.ready();assert.equal(h.sent.length,5);
   } finally {h.session.stop();}
 });

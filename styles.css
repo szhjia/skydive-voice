@@ -16,7 +16,7 @@
 * { box-sizing: border-box }
 [hidden] { display: none !important }
 body { margin: 0; display: grid; min-height: 100vh; align-items: center }
-main { width: min(100%, 552px); padding: 28px; margin: auto; min-width: 0 }
+main { width: min(100%, 552px); padding: 28px; margin: auto; min-width: 0; --row-gap: 16px }
 header, .row, footer, .sample, .mark { display: flex; align-items: center; gap: 10px }
 .mark {
   width: 40px; height: 40px; border-radius: 11px; background: var(--accent);
@@ -28,11 +28,14 @@ header, .row, footer, .sample, .mark { display: flex; align-items: center; gap: 
   mask: url(/sv.svg) center / contain no-repeat;
 }
 h1 { font-size: 24px; line-height: 1.15; letter-spacing: -.7px; margin: 0 }
-#language { margin-left: auto; width: auto; padding: 0 4px; height: 32px; font-size: 13px; background: transparent; border-color: transparent; color: var(--muted) }
-#intro { margin: 12px 0 22px; color: var(--muted) }
-section { padding: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 4px 12px #00000006 }
-label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 7px }
-.row + label { margin-top: 20px }
+#language { margin-left: auto; width: auto; padding: 0 4px; height: 32px; font-size: 13px; background: transparent; color: var(--muted) }
+.sample {
+  background: var(--tint); border-radius: 10px; padding: 14px;
+  margin: var(--row-gap) 0; font-size: 14px;
+}
+.sample svg { flex: none; color: var(--accent) }
+#sample { flex: 1 }
+.row + .row, footer { margin-top: var(--row-gap) }
 button, input, select {
   border: 1px solid var(--line); background: var(--panel); border-radius: 9px;
   height: 40px; color: inherit; font: inherit; padding: 0 12px;
@@ -43,21 +46,17 @@ button { font-size: 14px; font-weight: 600 }
 button:hover:enabled, #language:hover { background: var(--tint) }
 button:disabled { opacity: .55; cursor: default }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
-#api-key:focus { outline: none; border-color: var(--accent) }
+#api-key:focus, select:focus, .picker > button:is(:focus, [aria-expanded=true]) {
+  outline: none; border-color: var(--accent);
+}
 #speak { background: var(--accent); border-color: transparent; color: var(--on-accent) }
 #speak:enabled:hover { background: var(--hover) }
 #voice, input { flex: 1; min-width: 0; width: 0 }
 input::placeholder { color: var(--muted); opacity: 1 }
-.sample { background: var(--tint); border-radius: 10px; padding: 14px; margin-top: 20px; font-size: 14px; flex-wrap: wrap }
-.alert { display: flex; gap: 8px; align-items: center; margin-top: 14px; font-size: 14px }
-#sample { flex: 1 }
-svg, .alert button { color: var(--accent) }
-.alert button { margin-left: auto; font-size: 13px; height: 32px; padding: 0 8px }
-footer { margin-top: 14px; color: var(--muted); font-size: 12px; justify-content: space-between }
+footer { color: var(--muted); font-size: 12px; justify-content: space-between }
 #mode { margin-left: auto }
-#error { color: var(--error); margin: 8px 0 0; font-size: 14px }
 #notification-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8em; overflow: auto }
-.live { margin-top: 14px; font-size: 13px; color: var(--muted) }
+.live { font-size: 13px; color: var(--muted) }
 .live.enabled { color: var(--accent) }
 .live button { margin-left: auto }
 #connection::before {
@@ -68,47 +67,31 @@ footer { margin-top: 14px; color: var(--muted); font-size: 12px; justify-content
 
 /* Only the macOS shell supplies a material behind the page. */
 .desktop {
-  --glass: rgb(255 255 255 / 56%); --surface: rgb(255 255 255 / 64%);
+  --glass: rgb(255 255 255 / 56%);
   --field: rgb(255 255 255 / 58%); --line: rgb(0 0 0 / 16%);
   --muted: #505050; --tint: rgb(0 0 0 / 5%);
   background: var(--glass);
 }
 @media (prefers-color-scheme: dark) {
   .desktop {
-    --glass: rgb(33 33 33 / 74%); --surface: rgb(56 56 56 / 62%);
+    --glass: rgb(33 33 33 / 74%);
     --field: rgb(25 25 25 / 32%); --line: rgb(255 255 255 / 18%);
     --muted: #c2c2c2; --tint: rgb(255 255 255 / 8%);
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .desktop { --glass: var(--bg); --surface: var(--panel); --field: var(--panel) }
+  .desktop { --glass: var(--bg); --field: var(--panel) }
 }
 .desktop body {
   display: block; height: 100vh; padding-top: 32px;
   -webkit-user-select: none; user-select: none;
 }
-.desktop main {
-  padding: 12px 24px 20px; height: 100%; overflow: auto;
-  display: flex; flex-direction: column;
-}
-.desktop main > * { flex-shrink: 0 }
-.desktop #intro { margin: 9px 0 18px }
-.desktop section {
-  flex-grow: 1; display: flex; flex-direction: column; justify-content: space-between;
-  background: var(--surface); padding: 20px; border-radius: 20px;
-  box-shadow: inset 0 1px 0 #ffffff15, 0 4px 16px #00000008;
-}
-.desktop :is(input, #voice, button:not(#speak)) { background: var(--field); border-radius: 11px }
-.desktop button:not(#speak):hover:enabled { background: var(--tint) }
-.desktop :is(input, #notification-text, #error) { -webkit-user-select: text; user-select: text }
-.desktop .sample { margin-top: 14px; padding: 11px 12px }
-.desktop .row + label { margin-top: 14px }
-.desktop .alert { margin-top: 10px }
-.desktop .live { margin-top: 12px }
-.desktop footer { margin-top: 12px }
-.desktop #notification-text { margin: 8px 0 0 }
-
-.desktop label { align-self: flex-start }
+.desktop .sample { padding: 11px 12px }
+.desktop main { padding: 12px 24px 20px; height: 100%; overflow: auto }
+.desktop .row :is(input, #voice, button:not(#speak)) { background: var(--field); border-radius: 11px }
+.desktop .row button:not(#speak):hover:enabled { background: var(--tint) }
+.desktop :is(input, #notification-text) { -webkit-user-select: text; user-select: text }
+.desktop #notification-text { margin: var(--row-gap) 0 0 }
 
 .picker { position: relative; min-width: 0 }
 .language-picker { width: 104px; margin-left: auto; font-size: 13px }
@@ -124,7 +107,7 @@ footer { margin-top: 14px; color: var(--muted); font-size: 12px; justify-content
 .picker > button[aria-expanded=true]::after { transform: rotate(225deg); margin-bottom: -3px }
 .picker #language-trigger {
   height: 32px; padding: 0 10px; background: transparent;
-  border-color: transparent; color: var(--muted);
+  color: var(--muted);
 }
 #language-trigger:is(:hover, [aria-expanded=true]) { background: var(--tint); color: var(--text) }
 .picker [role=listbox] {
@@ -139,3 +122,20 @@ footer { margin-top: 14px; color: var(--muted); font-size: 12px; justify-content
   border-radius: 8px; cursor: pointer;
 }
 .picker [role=option].active { background: var(--tint) }
+
+#toast {
+  position: fixed; z-index: 5; inset: auto 0 18px; margin-inline: auto;
+  width: fit-content; max-width: calc(100% - 48px); padding: 12px 16px;
+  display: flex; align-items: center; gap: 10px; pointer-events: none;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  box-shadow: 0 4px 18px #0002, 0 1px 3px #0001; border-radius: 13px;
+  font-size: 14px; font-weight: 500;
+}
+#toast svg { flex: none }
+#toast path { fill: none; stroke: var(--panel); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+#toast.failed svg { color: var(--error) }
+#toast.failed .success-icon, #toast:not(.failed) .error-icon { display: none }
+@media (prefers-reduced-motion: no-preference) {
+  #toast { animation: toast-in 150ms ease-out }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(6px) } }
+}

@@ -18,39 +18,39 @@
       <option value="ja">日本語</option><option value="ko">한국어</option>
     </select>
   </header>
-  <p id="intro">A voice alert when Skydive finishes a task.</p>
+  <div class="sample">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <path d="M2 10v4m4-8v12m4-16v20m4-15v10m4-13v16m4-10v4"/>
+    </svg>
+    <span id="sample">Hi, I’m your Skydive voice assistant.</span>
+  </div>
   <section>
-    <label for="api-key" id="key-label">OpenAI API key</label>
     <div class="row">
-      <input type="password" id="api-key" autocomplete="off" spellcheck="false" autocapitalize="off"
+      <input type="password" id="api-key" aria-label="OpenAI API key" placeholder="OpenAI API key"
+             autocomplete="off" spellcheck="false" autocapitalize="off"
              data-1p-ignore data-lpignore="true" maxlength="512" disabled>
       <button type="button" id="save" disabled>Save</button>
       <button type="button" id="clear" hidden>Remove</button>
     </div>
-    <label for="voice" id="voice-label">Voice</label>
     <div class="row">
-      <select id="voice" disabled></select>
+      <select id="voice" aria-label="Voice" disabled></select>
       <button type="button" id="speak" disabled>Test voice</button>
     </div>
     <div class="live row" id="live" hidden>
       <span id="connection" role="status"></span>
       <button type="button" id="connect" disabled>Connect</button>
     </div>
-    <div class="sample">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-        <path d="M2 10v4m4-8v12m4-16v20m4-15v10m4-13v16m4-10v4"/>
-      </svg>
-      <span id="sample">Hi, I’m your Skydive voice assistant.</span>
-    </div>
-    <div class="alert" id="alert-row" hidden>
-      <span id="alert-text"></span>
-      <button type="button" id="test-alert">Test alert</button>
-      <button type="button" id="save-clip" hidden>Use for notifications</button>
-    </div>
   </section>
   <footer><span id="status" role="status"></span><span id="mode"></span></footer>
-  <p id="error" role="alert" hidden></p>
   <p id="notification-text" role="status" hidden></p>
 </main>
+<div id="toast" role="status" aria-live="polite" aria-atomic="true" hidden>
+  <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+    <circle cx="10" cy="10" r="9" fill="currentColor"/>
+    <path class="success-icon" d="m6 10 2.6 2.7L14 7.4"/>
+    <path class="error-icon" d="M10 5.8v5M10 14v.2"/>
+  </svg>
+  <span id="toast-message"></span>
+</div>
 </body>
 </html>

@@ -32,7 +32,7 @@ export async function saveClip(blob, token, fetchImpl=fetch, Context=AudioContex
 export function bindNotifications(doc, {token, desktop}, unavailable, fetchImpl=fetch) {
   if (!desktop) return {dispose() {}};
   const output = doc.getElementById('notification-text');
-  let active = true, polling = false, inbox = [];
+  let active = true, polling = false, offline = false, inbox = [];
   async function poll() {
     if (!active || polling) return;
     polling = true;
@@ -46,10 +46,11 @@ export function bindNotifications(doc, {token, desktop}, unavailable, fetchImpl=
       inbox = inbox.concat(items.map(item => item.text).filter(text => typeof text === 'string')).slice(-10);
       output.textContent = inbox.join('\n\n');
       output.hidden = !inbox.length;
+      offline = false;
     } catch {
-      if (active) {
-        output.textContent = unavailable();
-        output.hidden = false;
+      if (active && !offline) {
+        offline = true;
+        unavailable();
       }
     } finally {
       polling = false;

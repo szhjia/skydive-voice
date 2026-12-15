@@ -8,6 +8,6 @@
     "desktop:build": "/usr/bin/python3 -B scripts/build-desktop.py",
     "desktop:test": "/usr/bin/python3 -B scripts/build-desktop.py --test"
   },
-  "version": "0.0.3",
+  "version": "0.0.4",
   "license": "MIT"
 }

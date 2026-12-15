@@ -33,6 +33,23 @@ function documentStub(){
     listeners:{},addEventListener(t,f){this.listeners[t]=f;},dispatchEvent(e){this.listeners[e.type]?.(e);}}]));
   return {getElementById:id=>nodes[id],nodes};
 }
+test('an outage reports once until recovery and leaves displayed notifications intact',async()=>{
+  const doc=documentStub();
+  let failures=0,offline=false;
+  const panel=bindNotifications(doc,{desktop:true,token:'fake'},()=>{failures++;},async()=>{
+    if(offline)throw new Error('local');
+    return Response.json({items:[{text:'Existing message'}]});
+  });
+  try {
+    await new Promise(resolve=>setTimeout(resolve,0));
+    offline=true;
+    await panel.poll();await panel.poll();
+    assert.equal(failures,1);
+    assert.equal(doc.nodes['notification-text'].textContent,'Existing message');
+    offline=false;await panel.poll();
+    offline=true;await panel.poll();assert.equal(failures,2);
+  } finally {panel.dispose();}
+});
 test('CLI inbox polling renders text safely and never reads Key or triggers synthesis',async()=>{
   const doc=documentStub(),requests=[];let polled=0;
   const content='<img src=x onerror=alert(1)> 任务已完成。';

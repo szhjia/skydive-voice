@@ -246,7 +246,7 @@ fn main() {
                     .background_throttling(
                         tauri::utils::config::BackgroundThrottlingPolicy::Disabled,
                     )
-                    .inner_size(508.0, 526.0)
+                    .inner_size(508.0, 376.0)
                     .resizable(false)
                     .maximizable(false)
                     .fullscreen(false)

@@ -22,6 +22,7 @@ export function createMock(scenario = () => 'success', audioContextFactory = () 
               if(dc.readyState!=='open')return;
               const emit=x=>dc.onmessage?.({data:JSON.stringify(x)});
               if(scenario()==='event-error')return emit({type:'error',error:{message:'MOCK private detail'}});
+              emit({type:'output_audio_buffer.started'});
               emit({type:'response.output_audio_transcript.delta',delta:'[离线提示音，不是真实语音]'});
               setTimeout(()=>{
                 if(dc.readyState!=='open')return;

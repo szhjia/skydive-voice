@@ -4,6 +4,7 @@ import argparse
 import http.client
 import json
 import queue
+import re
 import sys
 import secrets
 import ssl
@@ -133,6 +134,31 @@ def create_call(key, sdp, voice, connection_factory=None):
             conn.close()
 
 
+def verify_key(key, connection_factory=None):
+    """One metadata lookup. Never synthesize, follow redirects or return upstream text."""
+    conn = None
+    try:
+        factory = connection_factory or http.client.HTTPSConnection
+        conn = factory(API_HOST, timeout=10, context=ssl.create_default_context())
+        conn.request("GET", "/v1/models/" + MODEL,
+                     headers={"Authorization": "Bearer " + key, "Accept": "application/json"})
+        response = conn.getresponse()
+        if response.status != 200:
+            return response.status if response.status in (401, 403, 404, 429) else 502
+        raw = response.read(16385)
+        if len(raw) > 16384:
+            return 502
+        data = json.loads(raw)
+        if isinstance(data, dict) and data.get("object") == "model" and data.get("id") == MODEL:
+            return 200
+        return 502
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        return 502
+    finally:
+        if conn:
+            conn.close()
+
+
 class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -140,18 +166,38 @@ class LocalServer(ThreadingHTTPServer):
         pass  # No tracebacks/request bodies in logs.
 
 
-def make_server(port=8765, mock=False, upstream=None):
+def make_server(port=8765, mock=False, upstream=None, key_check=None):
     server = LocalServer(("127.0.0.1", port), Handler)
     server.mock = mock
     server.local_token = secrets.token_urlsafe(32)
     server.upstream = upstream or create_call
+    server.key_check = key_check or verify_key
     server.notifications = None
     server.keychain = None
+    server.web_keychain = None
     server.native = False
     return server
 
 
 class Handler(BaseHTTPRequestHandler):
+    def web_profile(self):
+        profiles = self.headers.get_all('X-Voice-Profile', [])
+        if len(profiles) == 1 and re.fullmatch('[0-9a-f]{64}', profiles[0]):
+            return profiles[0]
+        raise OSError()
+
+    def key_operation(self, op, value=None):
+        if self.server.mock:
+            raise OSError()
+        if self.server.keychain:
+            return (self.server.keychain.request(op) if value is None
+                    else self.server.keychain.request(op, value))
+        if 'X-Voice-Profile' not in self.headers and op == 'status':
+            return False
+        if self.server.native or not self.server.web_keychain:
+            raise OSError()
+        return self.server.web_keychain.request(self.web_profile(), op, value)
+
     def setup(self):
         super().setup()
         self.connection.settimeout(30)
@@ -201,10 +247,12 @@ class Handler(BaseHTTPRequestHandler):
                     "desktop": self.server.notifications is not None}
             if self.server.notifications:
                 mode['voice'] = self.server.notifications.voice
-            if self.server.keychain:
+            if not self.server.mock and (self.server.keychain or self.server.web_keychain):
                 mode['keychain'] = True
+                if self.server.web_keychain:
+                    mode['webKeychain'] = True
                 try:
-                    mode['saved'] = self.server.keychain.request('status') is True
+                    mode['saved'] = self.key_operation('status') is True
                 except OSError:
                     mode['saved'] = None
             return self.reply(200, mode)
@@ -266,15 +314,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {'voice': state.voice})
             except (TypeError, ValueError, OSError):
                 return self.reply(400, {'code': 'invalid_request'})
-        if self.path == '/api/key':
-            if self.server.mock or not self.server.keychain:
+        if self.path in ('/api/key', '/api/verify'):
+            persist = self.path == '/api/key'
+            if self.server.mock or persist != bool(self.server.keychain or self.server.web_keychain):
                 return self.reply(409, {'code': 'unavailable'})
             try:
                 data = json.loads(self.read_body(4096, 'application/json'))
-                if data == {'clear': True} and data['clear'] is True:
-                    self.server.keychain.request('clear')
+                if self.server.web_keychain:
+                    self.web_profile()
+                if persist and data == {'clear': True} and data['clear'] is True:
+                    self.key_operation('clear')
                 elif isinstance(data, dict) and set(data) == {'apiKey'} and valid_key(data['apiKey']):
-                    self.server.keychain.request('save', data['apiKey'])
+                    status = self.server.key_check(data['apiKey'])
+                    if status != 200:
+                        return self.reply(status, {'code': 'verification_failed'})
+                    if not persist:
+                        return self.reply(200, {'verified': True})
+                    self.key_operation('save', data['apiKey'])
                 else:
                     raise ValueError()
             except (ValueError, TypeError):
@@ -297,12 +353,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(409, {"code": "offline_only"})
         try:
             data = json.loads(self.read_body(65536, 'application/json'))
-            if self.server.keychain:
+            if self.server.keychain or self.server.web_keychain:
                 if not isinstance(data, dict) or set(data) != {'sdp', 'voice'}:
                     raise ValueError()
                 sdp, voice = validate_media(data['sdp'], data['voice'])
                 try:
-                    key = self.server.keychain.request('use')
+                    key = self.key_operation('use')
                     if not valid_key(key):
                         raise OSError()
                 except OSError:
@@ -346,6 +402,9 @@ def main():
         parser.exit(1, "Local port unavailable. Try --port 8766.\n")
     with server:
         notifications = None
+        if not args.native and not args.mock and sys.platform == 'darwin':
+            from web_keychain import WebKeychain
+            server.web_keychain = WebKeychain()
         try:
             if args.desktop:
                 state = Notifications(args.runtime_dir or default_runtime(args.mock), args.mock)
