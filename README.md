@@ -8,6 +8,7 @@ Open **Skydive Voice**, enter your OpenAI API key and click **Save**. The deskto
 
 - **Voice preview** — Click **Test voice** to hear the greeting under the title in the selected language. Both the browser and the desktop app play the incoming stream directly. The playing indicator appears when the preview detects an audio signal. The preview does not replace any saved recording.
 - **Dynamic speech** — Click **Connect** once to enable local speech for this run. Any process running under your macOS user can then submit billable text to OpenAI. Avoid sending secrets. **Disconnect** stops the session and disables dynamic speech.
+- **Title bar** — The Codex voice indicator shows the local voice connection. Standby means the app can reconnect on demand. A voice preview alone leaves notifications disconnected. The indicator cannot verify that Codex has loaded the project instructions.
 - **Menu bar** — Closing the window keeps the service running. Use the **SV** menu to reopen settings or quit. For reliable hidden-window playback use macOS 14 or later.
 - **Window** — Drag any non-interactive area to move the fixed-size window. It uses Liquid Glass on macOS 26 or later and a native translucent material on earlier systems. Reduce Transparency keeps the background opaque.
 
@@ -21,6 +22,19 @@ Run these commands from the project directory or use the executable in the app a
 
 The local CLI uses a private Unix socket. Speech waits for playback, returns a nonzero exit code on failure and rejects overlapping voice commands as busy. A failure after sending may still incur charges. The CLI never reads the API key. If you saved a recording in an earlier version, `./skydive-voice play complete` still plays it offline from `~/Library/Application Support/SkydiveVoice/complete.wav`. Removing a key leaves the recording intact.
 
+For streamed speech, `played` means the app detected audio and waited for local silence after [the server finished sending audio](https://developers.openai.com/api/reference/resources/realtime/server-events/#output_audio_buffer.stopped). It cannot verify every word or whether the speakers were audible. A silent stream fails without retrying.
+
+## Codex task summaries on macOS
+
+1. Click **Set up Codex** → **Copy prompt** and paste it into a local Codex chat for the intended project. The prompt follows the interface language. If clipboard access fails, select the preview and press **⌘C**. Copying changes no files and makes no requests.
+2. Review the proposed [AGENTS.md instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md) and add them once to the project's instructions. This repository already includes an example. Keep existing rules. If you previously enabled a separate completion notification, disable it yourself to prevent duplicates.
+3. Start a new local chat in that project. On the same Mac, open Skydive Voice in /Applications, save your key yourself and click **Connect**. Authorize spoken summaries for the intended tasks. The installed app must stay running. A browser, Dev or Mock instance cannot receive this command.
+4. Start a substantive task yourself. Before replying, Codex can check `status` and, when `speech` is `enabled`, use `speak` once with a short outcome in your language. A verified result or blocker is useful. Questions, updates and sensitive details should stay silent.
+
+These instructions are best effort. The agent may skip them or lack permission to reach the local app. No event registration is required. Summaries can appear in command arguments and are sent to OpenAI for speech, which may incur charges. Reconnecting may send the saved API key to OpenAI. Avoid confidential content. A failed request may still cost money. Do not retry automatically.
+
+Click **Disconnect** to pause notifications. To remove the integration, delete only the Skydive Voice section from your project instructions and start a new chat.
+
 ## API usage
 
 On **Save**, the local service checks the key with [Retrieve model](https://developers.openai.com/api/reference/resources/models/methods/retrieve) for the configured Realtime model. This requires permission to read model metadata. A failed check leaves the previous key intact. No speech is generated during validation. A successful check does not guarantee quota or Realtime call access.
@@ -33,7 +47,16 @@ Requires macOS 12.3+ and a working `/usr/bin/python3` (Xcode Command Line Tools)
 
 Use `--mock` to play a local test tone without calling OpenAI. Mock mode never accesses Keychain. Its Save button is session-only and changing voices does not change the sound.
 
-Desktop builds require the Swift and Clang command line tools, Rust, Tauri CLI v2 and cached crate sources. The offline script uses the local Cargo registry and prints the app path.
+Desktop builds require the Swift and Clang command line tools, Rust, Cargo Tauri CLI v2 and cached crate sources. From the repository root, run either command with pnpm. Both use the installed Cargo CLI and prepare the app resources without downloading dependencies.
+
+```sh
+pnpm tauri dev
+pnpm tauri build
+```
+
+**Skydive Voice Dev** uses a separate Keychain entry and notification directory. To check the development app, run `./skydive-voice --runtime-dir "$HOME/Library/Application Support/SkydiveVoiceDev" status`. Quit the dev app before starting another instance. Development uses real OpenAI requests when you save a key or generate speech.
+
+`pnpm tauri build` creates a locally signed app at `.build/target/release/bundle/macos/Skydive Voice.app`. It does not install the app. The Python entry points also work without pnpm.
 
 ```sh
 /usr/bin/python3 -B scripts/build-desktop.py --mock-app
@@ -53,5 +76,9 @@ node --test tests/*.test.mjs
 To test remote audio without an API key, run `/usr/bin/python3 -B tests/run-loopback.py` and open the printed URL. Click **Test voice** to send a 523 Hz tone between two local WebRTC peers. The preview should detect a signal, play once and return to idle. Only this fixture substitutes loopback for local mDNS candidates.
 
 Use the separate Mock app with `./skydive-voice --mock` for local checks. Offline tones cannot verify the real voice, model access, pronunciation or network.
+
+## GitHub star history
+
+[![GitHub star history for szhjia/skydive-voice](https://api.star-history.com/svg?repos=szhjia/skydive-voice&type=Date)](https://www.star-history.com/#szhjia/skydive-voice&Date)
 
 [MIT License](LICENSE)

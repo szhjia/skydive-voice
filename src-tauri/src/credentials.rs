@@ -6,7 +6,11 @@ use security_framework::{
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
-const SERVICE: &str = "com.szhjia.skydive-voice";
+const SERVICE: &str = if tauri::is_dev() {
+    "com.szhjia.skydive-voice.dev"
+} else {
+    "com.szhjia.skydive-voice"
+};
 const ACCOUNT: &str = "OpenAI";
 const NOT_FOUND: i32 = -25300;
 

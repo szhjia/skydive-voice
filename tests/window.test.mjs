@@ -7,7 +7,7 @@ test('drag only starts on a trusted single left click outside controls', () => {
   const handler = {postMessage(message) { assert.equal(message, null); drags++; }};
   const event = {button:0, detail:1, isTrusted:true, preventDefault() { prevented++; },
     target:{closest:() => null}};
-  for (const selector of ['button','label','input','select','option','.picker','#notification-text','#toast']) {
+  for (const selector of ['button','label','input','select','option','.picker','dialog','#notification-text','#toast']) {
     const target = {closest:list => list.split(', ').includes(selector)};
     startWindowDrag({...event, target}, handler);
   }

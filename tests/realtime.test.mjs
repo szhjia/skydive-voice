@@ -6,10 +6,10 @@ import {mount,browserProfile} from '../app.js';
 const input={apiKey:'offline-test-only',text:'任务已完成。',voice:'marin'};
 const tick=()=>new Promise(r=>setTimeout(r,12));
 
-function harness({blocked=false, signal, timeoutMs=1000, persistent=false, lifetimeMs}={}){
+function harness({blocked=false, signal, timeoutMs=1000, persistent=false, lifetimeMs, drainMs=0}={}){
   const states=[],sent=[],revoked=[];let calls=0,closed=0,played=0,stopTrack=0;
   let recorder,pc,dc;
-  const session=new VoiceSession({timeoutMs,persistent,lifetimeMs,drainMs:0,onState:s=>states.push(s),
+  const session=new VoiceSession({timeoutMs,persistent,lifetimeMs,drainMs,onState:s=>states.push(s),
     signal:async args=>{calls++;return signal?signal(args):'v=0\r\nFAKE';},
     urls:{createObjectURL:()=> 'blob:offline-only',revokeObjectURL:u=>revoked.push(u)},
     audioFactory:()=>({pause(){},removeAttribute(){},load(){},async play(){played++;if(blocked&&played===1)throw Object.assign(new Error('private'),{name:'NotAllowedError'});}}),
@@ -106,13 +106,17 @@ test('audio decoder errors release object URL',async()=>{
 });
 
 function fakeDocument(){
-  const ids=['toast','toast-message','live','connect','connection','mode','language','save','clear','sample','api-key','voice','speak','status','notification-text'];
+  const ids=['toast','toast-message','live','connect','connection','connection-label','mode','language','save','clear','sample','api-key','voice','speak','status','notification-text'];
+  ids.push('codex-setup','codex-dialog','codex-title','codex-guide','codex-privacy',
+    'prompt-panel','codex-copy','codex-close','codex-feedback');
   const elements=Object.fromEntries(ids.map(id=>[id,{value:'',disabled:false,hidden:false,textContent:'',listeners:{},addEventListener(name,fn){this.listeners[name]=fn;},fire(name,event={}){return this.listeners[name]?.(event);}}]));
-  elements.live.classList={toggle(){}};
+  elements.connection.dataset={};
   elements.toast.classList={toggle(name,on){elements.toast[name]=on;}};
-  for (const id of ['language','api-key','voice']) {
+  for (const id of ['language','api-key','voice','codex-close']) {
     elements[id].setAttribute=(name,value)=>{elements[id][name]=value;};
   }
+  elements['codex-dialog'].showModal=function(){this.open=true;};
+  elements['codex-dialog'].close=function(){this.open=false;this.fire('close');};
   elements.voice.append=()=>{};
   return {elements,documentElement:{},createElement:()=>({}),getElementById:id=>elements[id]};
 }
@@ -173,7 +177,47 @@ test('duplicate completed/drained events do not stop the recorder twice',async()
   assert.equal(h.played,1);assert.equal(h.session.phase,'playing');h.session.stop();
 });
 
-import {messages, resolveLanguage} from '../i18n.mjs';
+import {messages, resolveLanguage, codexSetup} from '../i18n.mjs';
+test('copying a setup prompt does not depend on credentials, speech or local services',async()=>{
+  const doc=fakeDocument(),e=doc.elements,writes=[],requests=[];
+  const app=mount(doc,{mock:true,desktop:false,token:'fake-local-token'},{
+    languages:['en'],notificationFetch:async url=>requests.push(url)
+  });
+  try {
+    doc.defaultView={navigator:{clipboard:{writeText:async text=>writes.push(text)}}};
+    e['api-key'].value=input.apiKey;
+    e['api-key'].fire('input');
+    e['notification-text'].textContent='Private task detail';
+    assert.equal(e['codex-setup'].disabled,false);
+    assert.equal(e.live.hidden,false);
+    assert.equal(e.connect.hidden,true);
+    assert.equal(e.connection.hidden,true);
+    e['codex-setup'].fire('click');
+    await e['codex-copy'].fire('click',{isTrusted:false});
+    e['codex-close'].fire('click');
+    assert.deepEqual(writes,[]);
+    for (const lang of ['en','zh','ja','ko']) {
+      e.language.value=lang;e.language.fire('change');
+      const setup=codexSetup(lang);
+      assert.equal(e['codex-setup'].textContent,setup.configure);
+      e['codex-setup'].fire('click');
+      assert.equal(e['codex-title'].textContent,setup.configure);
+      assert.equal(e['prompt-panel'].textContent,setup.promptText);
+      assert.equal(e['codex-copy'].textContent,setup.copyPrompt);
+      await e['codex-copy'].fire('click',{isTrusted:true});
+      assert.equal(writes.at(-1),setup.promptText);
+      assert.equal(e['codex-feedback'].textContent,setup.copied);
+      assert.equal(e['codex-feedback'].hidden,false);
+      e['codex-close'].fire('click');
+      for (const value of [input.apiKey,'fake-local-token','Private task detail']) {
+        assert.equal(writes.at(-1).includes(value),false);
+      }
+    }
+    assert.equal(writes.length,4);
+    assert.equal(app.session.phase,'idle');
+    assert.deepEqual(requests,[]);
+  } finally {app.dispose();}
+});
 test('language negotiation, translations and fixed localized samples',()=>{
   for(const [tag,lang] of [['en-GB','en'],['ko-KR','ko'],['zh-Hant-TW','zh'],['ja-JP','ja'],['de','en']]){
     assert.equal(resolveLanguage(['bad_tag',tag]),lang);
@@ -184,7 +228,13 @@ test('language negotiation, translations and fixed localized samples',()=>{
   assert.equal(messages.zh.sample,'Hi，我是你的 Skydive 语音助手。');
   for(const t of Object.values(messages)){
     assert.ok(t.sample.includes('Skydive'));
-    assert.notEqual(t.mock,t.cost);
+    assert.ok(t.mock && t.mockHint);
+    assert.equal(Object.hasOwn(t,'cost'),false);
+    assert.equal(new Set([t.off,t.opening,t.on,t.standby]).size,4);
+    for(const status of [t.off,t.opening,t.on,t.standby]){
+      assert.match(status,/Codex/);
+      assert.doesNotMatch(status,/CLI|命令行/);
+    }
     for (const id of ['intro','alert','preview','use','used']) assert.equal(Object.hasOwn(t,id),false);
   }
 });
@@ -213,7 +263,11 @@ test('desktop credentials remain native and only a direct click sends the fixed 
     assert.equal(e['api-key'].placeholder,messages.ja.stored);
     assert.equal(e['api-key']['aria-label'],messages.ja.key);
     assert.equal(e.voice['aria-label'],messages.ja.voice);
-    assert.equal(e.mode.textContent,messages.ja.cost);
+    assert.equal(e.mode.hidden,true);
+    assert.equal(e.mode.textContent,'');
+    assert.equal(e.connection.hidden,false);
+    assert.equal(e.connection.title,messages.ja.connectionHint);
+    assert.equal(e['connection-label'].textContent,messages.ja.off);
     assert.equal(e['api-key'].value,'');
     assert.equal(e.speak.disabled,false);
     e.language.value='ko';e.language.fire('change');
@@ -234,7 +288,9 @@ test('desktop credentials remain native and only a direct click sends the fixed 
     assert.equal(tool.session.phase,'connected');
     assert.equal(e.status.textContent,'');
     assert.equal(e.speak.textContent,messages.ko.test);
-    assert.equal(e.mode.textContent,messages.ko.cost);
+    assert.equal(e.mode.hidden,true);
+    assert.equal(e.connection.dataset.state,'off');
+    assert.equal(e['connection-label'].textContent,messages.ko.off);
     assert.equal(e.connect.disabled,false);
     assert.equal(h.sent.length,1);
     assert.equal(posts.length,0);
@@ -268,7 +324,10 @@ test('desktop credentials remain native and only a direct click sends the fixed 
 
 function streamOutput() {
   return {
-    state:'running', started:0, ended:0, destination:{},
+    state:'running', started:0, ended:0, destination:{}, currentTime:0,
+    createAnalyser() {
+      return {connect(){},disconnect(){},getFloatTimeDomainData:buffer=>{buffer[0]=this.silent?0:0.01;}};
+    },
     createMediaStreamSource() {
       return {connect:()=>this.started++,disconnect:()=>this.ended++};
     }
@@ -280,9 +339,6 @@ function fakeStreamPlayer() {
 }
 
 class PreviewContext {
-  createAnalyser() {
-    return {connect(){},disconnect(){},getFloatTimeDomainData:buffer=>{buffer[0]=this.silent?0:0.01;}};
-  }
   constructor() { Object.assign(this,streamOutput()); }
   async resume() { this.state='running'; }
   async close() { this.state='closed'; }
@@ -373,6 +429,98 @@ test('prewarm without inference, then stream two independent turns with one sign
   assert.equal(h.closed,1);assert.equal(h.stoppedTracks,1);
 });
 
+test('local speech outlasts server drain, including a pause before the last word',async t=>{
+  const h=harness({persistent:true,timeoutMs:5000,drainMs:650}),output=streamOutput();
+  try {
+    t.mock.timers.enable({apis:['setTimeout','setInterval']});
+    const opening=h.session.connect(input);
+    await new Promise(resolve=>setImmediate(resolve));h.ready();await opening;
+    const playing=h.session.speak(input,output);
+    h.done();
+    const advance=(ms,silent)=>{
+      output.silent=silent;
+      output.currentTime+=ms/1000;
+      t.mock.timers.tick(ms);
+    };
+    advance(650,false);
+    assert.equal(output.ended,0);
+    assert.equal(h.session.phase,'playing');
+    advance(400,true);
+    advance(120,false);
+    advance(500,true);
+    assert.equal(output.ended,0);
+    assert.equal(await h.session.speak(input,output),false);
+    advance(300,true);
+    assert.equal(await playing,true);
+    assert.equal(output.ended,1);
+    assert.equal(h.session.phase,'connected');
+    assert.equal(h.sent.length,1);
+    assert.equal(h.calls,1);
+  } finally {h.session.stop();}
+});
+
+test('silent CLI output fails instead of acknowledging played or sending a second request',async t=>{
+  const h=harness({persistent:true,timeoutMs:5000,drainMs:650}),output=streamOutput();
+  try {
+    t.mock.timers.enable({apis:['setTimeout','setInterval']});
+    const opening=h.session.connect(input);
+    await new Promise(resolve=>setImmediate(resolve));h.ready();await opening;
+    output.silent=true;
+    const playing=h.session.speak(input,output);
+    h.event({type:'output_audio_buffer.started'});
+    h.done();
+    output.currentTime=3;
+    t.mock.timers.tick(3000);
+    assert.equal(await playing,false);
+    assert.equal(h.states.at(-1).code,'silent');
+    assert.equal(h.states.some(s=>s.phase==='playing'),false);
+    assert.equal(h.sent.length,1);
+    assert.equal(output.ended,1);
+  } finally {h.session.stop();}
+});
+
+test('a preview waits for late media and output latency on the audio clock',async t=>{
+  const h=harness({persistent:true,timeoutMs:6000,drainMs:650});
+  try {
+    t.mock.timers.enable({apis:['setTimeout','setInterval']});
+    await h.session.start(input,PreviewContext);
+    const context=h.session.turn.context;
+    context.silent=true;
+    context.outputLatency=0.9;
+    context.baseLatency=0.1;
+    h.ready();h.done();
+    context.currentTime=0.7;t.mock.timers.tick(700);
+    assert.equal(context.ended,0);
+    context.silent=false;
+    context.currentTime=1;t.mock.timers.tick(300);
+    assert.equal(h.session.phase,'playing');
+    context.silent=true;
+    context.currentTime=1.7;t.mock.timers.tick(1200);
+    assert.equal(context.ended,0);
+    context.currentTime=2.1;t.mock.timers.tick(400);
+    assert.equal(context.ended,1);
+    assert.equal(context.state,'closed');
+    assert.equal(h.session.phase,'connected');
+  } finally {h.session.stop();}
+});
+
+test('cancelling a draining turn prevents its timers from ending the next turn',async t=>{
+  const h=harness({timeoutMs:5000,drainMs:650});
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  try {
+    await h.session.start(input,PreviewContext);h.ready();h.done();
+    const first=h.session.turn.context;
+    h.session.stop();
+    assert.equal(first.ended,1);
+    await h.session.start(input,PreviewContext);h.ready();
+    const next=h.session.turn.context;
+    t.mock.timers.tick(1200);
+    assert.equal(next.ended,0);
+    assert.equal(h.session.phase,'playing');
+    assert.equal(h.sent.length,2);
+  } finally {h.session.stop();}
+});
+
 test('warm previews create new recordings without signaling again, new voice creates new peer',async()=>{
   const h=harness({persistent:true});
   try {
@@ -424,18 +572,99 @@ test('desktop speech is opt-in and Disconnect releases the peer and local listen
   });
   try {
     assert.equal(e.voice.value,'sage');
-    assert.equal(e.mode.textContent,'Demo · Test tone only');
+    assert.equal(e.mode.hidden,false);
+    assert.equal(e.mode.textContent,'Demo');
+    assert.equal(e.mode.title,'Test tone only');
+    assert.equal(e.connection.dataset.state,'off');
     await e.connect.fire('click',{isTrusted:false});assert.equal(h.calls,0);
     const listener=e.connect.fire('click',{isTrusted:true});
+    assert.equal(e.connection.dataset.state,'opening');
+    assert.equal(e['connection-label'].textContent,messages.en.opening);
     await tick();h.ready();await tick();
     assert.equal(h.sent.length,1);assert.equal(h.sent[0].response.input[0].content[0].text,'Dynamic speech');
     h.done();await tick();
-    assert.equal(e.connection.textContent,messages.en.on);
+    assert.equal(e.connection.dataset.state,'on');
+    assert.equal(e['connection-label'].textContent,messages.en.on);
     assert.equal(requests[2].result,'played');
     await e.connect.fire('click',{isTrusted:true});await listener;
-    assert.equal(e.connection.textContent,messages.en.off);
+    assert.equal(e.connection.dataset.state,'off');
+    assert.equal(e['connection-label'].textContent,messages.en.off);
     assert.equal(requests.at(-1).op,'disable');
     assert.equal(h.closed,1);
+  } finally {tool.dispose();}
+});
+
+test('a lost voice peer shows standby in the selected language without reconnecting',async()=>{
+  const doc=fakeDocument(),e=doc.elements,h=harness();
+  class Context {
+    async resume(){} async close(){}
+  }
+  const tool=mount(doc,{mock:true,desktop:true,token:'local'},{
+    Context,streamPlayer:fakeStreamPlayer,languages:['en'],signal:h.session.signal,peerFactory:h.session.peerFactory,
+    notificationFetch:async(url,opts)=>{
+      if(url==='/api/notifications')return Response.json({items:[]});
+      const {op}=JSON.parse(opts.body);
+      if(op==='enable')return Response.json({session:'private'});
+      if(op==='next')return new Promise((_,reject)=>opts.signal.addEventListener('abort',reject));
+      return Response.json({});
+    }
+  });
+  try {
+    const listener=e.connect.fire('click',{isTrusted:true});
+    await tick();h.ready();await tick();
+    assert.equal(e.connection.dataset.state,'on');
+    tool.session.lost();
+    assert.equal(e.connection.dataset.state,'standby');
+    assert.equal(e['connection-label'].textContent,messages.en.standby);
+    assert.equal(e.connect.textContent,messages.en.disconnect);
+    e.language.value='zh';e.language.fire('change');
+    assert.equal(e['connection-label'].textContent,'Codex 语音待命中');
+    assert.equal(h.calls,1);
+    await e.connect.fire('click',{isTrusted:true});await listener;
+    assert.equal(e['connection-label'].textContent,messages.zh.off);
+    assert.equal(h.sent.length,0);
+  } finally {tool.dispose();}
+});
+
+test('desktop listener only reports played after the local tail has gone quiet',async t=>{
+  const doc=fakeDocument(),h=harness(),finished=[];
+  const output=streamOutput();
+  class Context {
+    constructor(){return Object.assign(output,{async resume(){},async close(){}});}
+  }
+  const tool=mount(doc,{mock:true,desktop:true,token:'local'},{
+    Context,streamPlayer:fakeStreamPlayer,signal:h.session.signal,peerFactory:h.session.peerFactory,
+    notificationFetch:async(url,opts)=>{
+      if(url==='/api/notifications')return Response.json({items:[]});
+      const body=JSON.parse(opts.body);
+      if(body.op==='enable')return Response.json({session:'fake'});
+      if(body.op==='next'){
+        if(!finished.length)return Response.json({id:'one',text:input.text,expires:Date.now()+5000});
+        return new Promise((_,reject)=>opts.signal.addEventListener('abort',reject));
+      }
+      if(body.op==='finish')finished.push(body.result);
+      return Response.json({});
+    }
+  });
+  try {
+    t.mock.timers.enable({apis:['setTimeout']});
+    const listening=doc.elements.connect.fire('click',{isTrusted:true});
+    await new Promise(resolve=>setImmediate(resolve));
+    h.ready();
+    await new Promise(resolve=>setImmediate(resolve));
+    h.done();
+    output.currentTime=0.8;t.mock.timers.tick(800);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(finished,[]);
+    assert.equal(output.ended,0);
+    output.silent=true;
+    output.currentTime=1.6;t.mock.timers.tick(800);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(finished,['played']);
+    assert.equal(h.sent.length,1);
+    assert.equal(output.ended,1);
+    await doc.elements.connect.fire('click',{isTrusted:true});
+    await listening;
   } finally {tool.dispose();}
 });
 

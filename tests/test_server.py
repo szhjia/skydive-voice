@@ -154,8 +154,26 @@ class LoopbackTests(unittest.TestCase):
         self.assertNotIn(b'<label', body)
         self.assertIn(b'placeholder="OpenAI API key"', body)
         self.assertIn(b'aria-label="Voice"', body)
-        for control in (b'speak', b'connect', b'sample', b'notification-text', b'toast', b'toast-message'):
+        for control in (b'speak', b'connect', b'sample', b'notification-text', b'toast', b'toast-message',
+                        b'codex-setup', b'codex-dialog', b'codex-copy', b'codex-title', b'prompt-panel'):
             self.assertIn(b'id="' + control + b'"', body)
+        live = body.split(b'id="live"', 1)[1].split(b'</div>', 1)[0]
+        self.assertLess(live.index(b'id="codex-setup"'), live.index(b'id="connect"'))
+        self.assertNotIn(b'<footer', body)
+        self.assertNotIn(b'id="connection"', live)
+        titlebar = body.split(b'<main>', 1)[0]
+        self.assertIn(b'id="connection" role="status"', titlebar)
+        self.assertIn(b'id="connection-label"', titlebar)
+        self.assertIn(b'id="status"', live)
+        for state in (b'off', b'on', b'opening', b'standby'):
+            self.assertIn(b'<path class="' + state + b'"', titlebar)
+        self.assertNotIn(b'role="tab', body)
+        self.assertNotIn(b'id="hook-', body)
+        self.assertEqual(body.count(b'id="prompt-panel"'), 1)
+        self.assertEqual(body.count(b'id="codex-copy"'), 1)
+        self.assertNotIn(b'id="copy-prompt"', body)
+        self.assertNotIn(b'id="codex-help"', body)
+        self.assertNotIn(b'id="codex-switch"', body)
         self.assertEqual(body.count(b'id="sample"'), 1)
         greeting = body.split(b'</header>', 1)[1].split(b'<section>', 1)[0]
         self.assertIn(b'class="sample"', greeting)
@@ -165,6 +183,8 @@ class LoopbackTests(unittest.TestCase):
         for control in (b'intro', b'alert-row', b'test-alert', b'save-clip', b'error'):
             self.assertNotIn(b'id="' + control + b'"', body)
         self.assertEqual(self.request(path='/i18n.mjs')[0], 200)
+        self.assertIn(b'codexSetup', self.request(path='/i18n.mjs')[2])
+        self.assertIn(b'bindCodexSetup', self.request(path='/app.js')[2])
         self.assertEqual(self.request(path="/pickers.mjs")[0], 200)
         logo_status, logo_headers, logo = self.request(path='/sv.svg')
         self.assertEqual(logo_status, 200)

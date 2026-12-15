@@ -83,6 +83,35 @@ class LiveIntegrationTests(unittest.TestCase):
         conn.close()
         return result
 
+    def test_task_summaries_are_literal_single_arguments_in_the_mock_session(self):
+        cli = ['./skydive-voice', '--mock', '--runtime-dir', str(self.root)]
+
+        def status():
+            result = subprocess.run(cli + ['status'], capture_output=True, text=True, check=True, timeout=4)
+            return json.loads(result.stdout)['speech']
+
+        self.assertEqual(status(), 'off')
+        _, session = self.post({'op':'enable'})
+        for summary in ('界面调整完成，三项测试通过。', "One test didn't pass. Check the $5 limit."):
+            self.assertEqual(status(), 'enabled')
+            with subprocess.Popen(cli + ['speak', summary], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True) as process:
+                try:
+                    code, job = self.post(dict(session, op='next'))
+                    self.assertEqual(code, 200)
+                    self.assertEqual(job['text'], summary)
+                    self.assertEqual(status(), 'busy')
+                    self.post(dict(session, op='finish', id=job['id'], result='played'))
+                    out, err = process.communicate(timeout=4)
+                    self.assertEqual(process.returncode, 0)
+                    self.assertEqual(json.loads(out)['source'], 'mock')
+                    self.assertNotIn(summary, out + err)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+        self.post(dict(session, op='disable'))
+        self.assertEqual(status(), 'off')
+
     @patch('server.http.client.HTTPSConnection', side_effect=AssertionError('real network'))
     def test_cli_to_private_webview_and_back(self, _):
         self.assertEqual(self.post({'op':'enable'}, auth=False)[0],403)

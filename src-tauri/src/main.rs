@@ -119,9 +119,10 @@ fn start_backend(
     let init = {
         let token = data["token"].as_str().ok_or("Missing startup token")?;
         format!(
-            "if (location.origin === {}) window.__voiceToken = {};",
+            "if (location.origin === {}) {{ window.__voiceToken = {}; window.__voiceDev = {}; }}",
             serde_json::json!(&url.origin().ascii_serialization()),
-            serde_json::json!(token)
+            serde_json::json!(token),
+            tauri::is_dev()
         )
     };
     Ok((backend, url, init))
@@ -210,7 +211,16 @@ fn main() {
             Menu::with_items(app, &[&application, &edit])
         })
         .setup(move |app| {
-            let resources = app.path().resource_dir()?.join("voice");
+            let resources = if tauri::is_dev() {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+            } else {
+                app.path().resource_dir()?.join("voice")
+            };
+            let runtime = if tauri::is_dev() && !mock && runtime.is_none() {
+                Some(app.path().data_dir()?.join("SkydiveVoiceDev"))
+            } else {
+                runtime
+            };
             let (backend, url, init) =
                 start_backend(resources, mock, runtime).map_err(std::io::Error::other)?;
             let origin = url.origin();
@@ -218,6 +228,8 @@ fn main() {
             use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
             let name = if mock {
                 "Skydive Voice Mock"
+            } else if tauri::is_dev() {
+                "Skydive Voice Dev"
             } else {
                 "Skydive Voice"
             };
@@ -240,7 +252,7 @@ fn main() {
                     .title(if mock {
                         "Skydive Voice · OFFLINE MOCK"
                     } else {
-                        "Skydive Voice"
+                        name
                     })
                     .initialization_script(init)
                     .background_throttling(

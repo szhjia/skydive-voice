@@ -17,7 +17,7 @@
 [hidden] { display: none !important }
 body { margin: 0; display: grid; min-height: 100vh; align-items: center }
 main { width: min(100%, 552px); padding: 28px; margin: auto; min-width: 0; --row-gap: 16px }
-header, .row, footer, .sample, .mark { display: flex; align-items: center; gap: 10px }
+header, .row, .sample, .mark { display: flex; align-items: center; gap: 10px }
 .mark {
   width: 40px; height: 40px; border-radius: 11px; background: var(--accent);
   justify-content: center;
@@ -35,7 +35,7 @@ h1 { font-size: 24px; line-height: 1.15; letter-spacing: -.7px; margin: 0 }
 }
 .sample svg { flex: none; color: var(--accent) }
 #sample { flex: 1 }
-.row + .row, footer { margin-top: var(--row-gap) }
+.row + .row { margin-top: var(--row-gap) }
 button, input, select {
   border: 1px solid var(--line); background: var(--panel); border-radius: 9px;
   height: 40px; color: inherit; font: inherit; padding: 0 12px;
@@ -53,17 +53,28 @@ button:disabled { opacity: .55; cursor: default }
 #speak:enabled:hover { background: var(--hover) }
 #voice, input { flex: 1; min-width: 0; width: 0 }
 input::placeholder { color: var(--muted); opacity: 1 }
-footer { color: var(--muted); font-size: 12px; justify-content: space-between }
-#mode { margin-left: auto }
-#notification-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8em; overflow: auto }
-.live { font-size: 13px; color: var(--muted) }
-.live.enabled { color: var(--accent) }
-.live button { margin-left: auto }
-#connection::before {
-  content: ""; display: inline-block; vertical-align: middle; width: 7px; height: 7px;
-  border-radius: 50%; margin-right: 7px; background: var(--line);
+#mode {
+  font-size: 11px; color: var(--muted); background: var(--tint);
+  padding: 2px 6px; border-radius: 6px; white-space: nowrap;
 }
-.enabled #connection::before { background: var(--accent) }
+#notification-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8em; overflow: auto }
+#status { font-size: 13px; color: var(--muted) }
+#status:empty { display: none }
+#codex-setup { margin-left: auto; padding-inline: 6px; white-space: nowrap }
+#connection { display: none }
+.desktop #connection {
+  position: fixed; top: 0; right: 24px; height: 32px;
+  display: flex; align-items: center; gap: 5px;
+  color: var(--muted); font-size: 12px; font-weight: 500;
+}
+#connection path { display: none }
+#connection[data-state="off"] .off, #connection[data-state="opening"] .opening,
+#connection[data-state="standby"] .standby, #connection[data-state="on"] .on { display: block }
+#connection[data-state="on"] { color: var(--accent) }
+@media (prefers-reduced-motion: no-preference) {
+  #connection[data-state="opening"] svg { animation: connecting 1s linear infinite }
+  @keyframes connecting { to { transform: rotate(1turn) } }
+}
 
 /* Only the macOS shell supplies a material behind the page. */
 .desktop {
@@ -86,8 +97,8 @@ footer { color: var(--muted); font-size: 12px; justify-content: space-between }
   display: block; height: 100vh; padding-top: 32px;
   -webkit-user-select: none; user-select: none;
 }
-.desktop .sample { padding: 11px 12px }
-.desktop main { padding: 12px 24px 20px; height: 100%; overflow: auto }
+.desktop .sample { padding: 13px 12px }
+.desktop main { --row-gap: 22px; padding: 16px 24px 20px; height: 100%; overflow: auto }
 .desktop .row :is(input, #voice, button:not(#speak)) { background: var(--field); border-radius: 11px }
 .desktop .row button:not(#speak):hover:enabled { background: var(--tint) }
 .desktop :is(input, #notification-text) { -webkit-user-select: text; user-select: text }
@@ -138,4 +149,52 @@ footer { color: var(--muted); font-size: 12px; justify-content: space-between }
 @media (prefers-reduced-motion: no-preference) {
   #toast { animation: toast-in 150ms ease-out }
   @keyframes toast-in { from { opacity: 0; transform: translateY(6px) } }
+}
+
+.codex-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+#codex-title { margin: 0; font-size: 16px; letter-spacing: -.2px }
+#codex-close {
+  width: 28px; height: 28px; padding: 0; margin-right: -5px; font-size: 21px; line-height: 1;
+  background: transparent; color: var(--muted); border: 0; border-radius: 7px; font-weight: 500;
+}
+#codex-close:hover { background: var(--tint); color: var(--text) }
+#codex-dialog {
+  position: fixed; inset: 0; margin: auto;
+  width: min(720px, calc(100% - 32px)); height: min(640px, calc(100% - 32px));
+  max-width: none; max-height: none;
+  padding: 16px 20px 18px; border: 1px solid var(--line); border-radius: 18px;
+  background: var(--panel); color: var(--text); box-shadow: 0 12px 40px #0003;
+  font-size: 13px; line-height: 1.45; overscroll-behavior: contain;
+}
+#codex-dialog[open] {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(64px, 1fr) auto; gap: 10px;
+}
+/* Keep the macOS window controls clear of the heading. */
+.desktop #codex-dialog {
+  inset: 30px 10px 10px; width: calc(100% - 20px); height: calc(100% - 40px);
+  padding: 10px 15px 12px; gap: 6px;
+}
+#codex-dialog::backdrop { background: rgb(0 0 0 / 28%) }
+#codex-dialog p { margin: 0 }
+#codex-privacy { color: var(--muted) }
+#prompt-panel {
+  padding: 8px 10px; margin: 0;
+  white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; overscroll-behavior: contain;
+  border-radius: 10px; background: var(--tint); font: inherit; line-height: 1.55;
+  -webkit-user-select: text; user-select: text;
+}
+#codex-copy {
+  justify-self: end;
+  background: var(--accent); color: var(--on-accent); border: none;
+  font-size: 13px; height: 34px;
+}
+#codex-copy:hover { background: var(--hover) }
+#codex-feedback {
+  position: absolute; inset: auto 20px 62px; padding: 9px 12px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--line); box-shadow: 0 3px 12px #0002;
+  text-align: center; pointer-events: none;
+}
+#codex-dialog :focus-visible, #codex-setup:focus-visible {
+  outline: 1px solid var(--accent); outline-offset: 1px;
 }

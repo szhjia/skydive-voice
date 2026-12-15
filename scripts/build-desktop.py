@@ -21,13 +21,29 @@ def seal_bundle(bundle, environment, runner=subprocess.run):
            env=environment,check=True)
 
 
+def dev_command(cli, no_watch=False):
+    # The shell already starts its own loopback server.
+    config = {'productName': 'Skydive Voice Dev', 'identifier': 'com.szhjia.skydive-voice.dev'}
+    command = [str(cli), 'dev', '--no-dev-server', '--config', json.dumps(config)]
+    if no_watch:
+        command.append('--no-watch')
+    return command + ['--', '--offline']
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--tauri', choices=('dev','build'), help='Start Tauri development or build the macOS app')
+    parser.add_argument('--no-watch',action='store_true',help='Disable the Rust watcher for dev')
     parser.add_argument('--test',action='store_true',help='Run native Rust tests instead of bundling')
     parser.add_argument('--check',action='store_true',help='Type check instead of bundling')
     parser.add_argument('--mock-app',action='store_true',help='Build a separate app hardwired to offline mock mode')
     parser.add_argument('--sign', metavar='IDENTITY', help='Developer ID Application identity for release builds')
     args=parser.parse_args()
+    dev=args.tauri=='dev'
+    if dev and (args.sign or args.mock_app or args.test or args.check):
+        parser.error('Development runs cannot be combined with packaging or test options')
+    if args.no_watch and not dev:
+        parser.error('--no-watch is only available with dev')
     if args.sign and (args.mock_app or args.test or args.check):
         parser.error('Signing requires a production bundle')
     home=Path(pwd.getpwuid(os.getuid()).pw_dir)
@@ -63,7 +79,12 @@ def main():
          'CARGO_HOME':str(cache),'RUSTUP_HOME':str(home/'.rustup'),
          'CARGO_TARGET_DIR':str(ROOT/'.build/target'),'CARGO_NET_OFFLINE':'true',
          'TMPDIR':'/private/tmp','LANG':'en_US.UTF-8'}
-    if args.test or args.check:
+    if dev:
+        env['HOME']=str(home)
+        print('Starting Skydive Voice Dev...', flush=True)
+        os.chdir(ROOT)
+        os.execve(cli, dev_command(cli, args.no_watch), env)
+    elif args.test or args.check:
         command=[str(cargo),'test' if args.test else 'check','--features','offline-mock','--offline','--manifest-path',str(ROOT/'src-tauri/Cargo.toml')]
     else:
         command=[str(cli),'build','--bundles','app','--no-sign','--ci']

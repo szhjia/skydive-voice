@@ -1,6 +1,6 @@
 import {VoiceSession, signalCall, VOICES, validate} from './realtime.mjs';
 import {attachPicker} from "./pickers.mjs";
-import {messages, resolveLanguage, messageFor} from './i18n.mjs';
+import {messages, resolveLanguage, messageFor, codexSetup} from './i18n.mjs';
 import {createMock} from './mock.mjs';
 import {bindNotifications, liveClient} from './notifications.mjs';
 
@@ -45,6 +45,67 @@ function createToasts(doc) {
   return {showToast, dismissToast};
 }
 
+export function bindCodexSetup(doc, {dismissToast}) {
+  const el = id => doc.getElementById(id);
+  const dialog = el('codex-dialog'), feedback = el('codex-feedback');
+  const panel = el('prompt-panel');
+  let text, timer, active = true, pending = false, revision = 0;
+
+  function clearFeedback() {
+    clearTimeout(timer);
+    feedback.hidden = true;
+    feedback.textContent = '';
+  }
+  async function copy(event) {
+    if (!event.isTrusted || !active || pending || !dialog.open) return;
+    const version = revision;
+    pending = true;
+    let failed = false;
+    try {
+      await doc.defaultView.navigator.clipboard.writeText(text.promptText);
+    } catch {
+      failed = true;
+    } finally {
+      pending = false;
+    }
+    if (!active || version !== revision || !dialog.open) return;
+    if (failed) {
+      panel.focus();
+      doc.getSelection()?.selectAllChildren(panel);
+    }
+    clearFeedback();
+    feedback.textContent = failed ? text.manual : text.copied;
+    feedback.hidden = false;
+    timer = setTimeout(clearFeedback, 2000);
+  }
+  el('codex-setup').addEventListener('click', () => {
+    dismissToast();
+    revision++;
+    clearFeedback();
+    dialog.showModal();
+    panel.scrollTop = 0;
+  });
+  el('codex-copy').addEventListener('click', copy);
+  el('codex-close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', clearFeedback);
+  return {
+    translate(language) {
+      revision++;
+      clearFeedback();
+      text = codexSetup(language);
+      el('codex-setup').textContent = el('codex-title').textContent = text.configure;
+      el('codex-setup').disabled = false;
+      el('codex-guide').textContent = text.guide;
+      el('codex-privacy').textContent = text.privacy;
+      el('codex-copy').textContent = text.copyPrompt;
+      el('codex-close').setAttribute('aria-label', text.close);
+      panel.textContent = text.promptText;
+      panel.scrollTop = 0;
+    },
+    dispose() { active = false; clearFeedback(); }
+  };
+}
+
 export function mount(doc, mode, deps = {}) {
   const el = id => doc.getElementById(id);
   const key = el('api-key'), voice = el('voice'), language = el('language');
@@ -59,6 +120,7 @@ export function mount(doc, mode, deps = {}) {
   let generation = 0;
   let checking = false;
   const {showToast, dismissToast} = createToasts(doc);
+  const setup = bindCodexSetup(doc, {dismissToast});
   const report = code => {
     if (active) showToast(messageFor(code, language.value), true);
   };
@@ -71,9 +133,13 @@ export function mount(doc, mode, deps = {}) {
   function render() {
     const busy = ['connecting','generating','playing'].includes(state.phase);
     const dirty = key.value.length > 0;
-    el('live').hidden = !mode.desktop;
-    el('connection').textContent = opening ? t.connecting : !live ? t.off : state.connected ? t.on : t.standby;
-    el('live').classList.toggle('enabled', !!live && state.connected);
+    el('live').hidden = false;
+    el('connection').hidden = el('connect').hidden = !mode.desktop;
+    // A warm preview alone cannot receive notifications. Codex reads project instructions separately.
+    const connection = opening ? 'opening' : !live ? 'off' : state.connected ? 'on'
+      : state.phase === 'connecting' ? 'opening' : 'standby';
+    el('connection').dataset.state = connection;
+    el('connection-label').textContent = t[connection];
     el('connect').textContent = opening || live ? t.disconnect : t.connect;
     el('connect').disabled = writing || (!live && !opening && (busy || dirty || (!saved && !mode.mock)));
     key.placeholder = saved ? (keychain ? t.stored : t.session) : t.key;
@@ -86,19 +152,22 @@ export function mount(doc, mode, deps = {}) {
     el('clear').disabled = writing;
     el('speak').disabled = writing || opening || (!busy && (dirty || (!saved && !mode.mock)));
     el('speak').textContent = busy ? t.stop : t.test;
-    el('status').textContent = busy ? t[state.phase] : '';
+    el('status').textContent = busy && connection !== 'opening' ? t[state.phase] : '';
   }
 
   function translate() {
     t = messages[language.value];
+    setup.translate(language.value);
     doc.documentElement.lang = language.value === 'zh' ? 'zh-Hans' : language.value;
     language.setAttribute('aria-label', t.language);
     key.setAttribute('aria-label', t.key);
     voice.setAttribute('aria-label', t.voice);
-    for (const [id, text] of Object.entries({
-      clear:t.clear,
-      sample:t.sample, mode:mode.mock ? t.mock : t.cost
-    })) el(id).textContent = text;
+    el('clear').textContent = t.clear;
+    el('sample').textContent = t.sample;
+    el('connection').title = t.connectionHint;
+    el('mode').hidden = !mode.mock;
+    el('mode').textContent = mode.mock ? t.mock : '';
+    el('mode').title = mode.mock ? t.mockHint : '';
     render();
   }
 
@@ -251,6 +320,7 @@ export function mount(doc, mode, deps = {}) {
   return {session, dispose() {
     active = false;
     dismissToast();
+    setup.dispose();
     notices.dispose();
     memoryKey = key.value = '';
     saved = false;
@@ -260,7 +330,7 @@ export function mount(doc, mode, deps = {}) {
 
 export function startWindowDrag(event, handler) {
   if (!handler || !event.isTrusted || event.button !== 0 || event.detail !== 1 ||
-      event.target.closest('input, button, select, option, .picker, label, textarea, a, [contenteditable], #notification-text, #toast')) return;
+      event.target.closest('input, button, select, option, .picker, label, textarea, a, dialog, [contenteditable], #notification-text, #toast')) return;
   event.preventDefault();
   handler.postMessage(null);
 }
@@ -269,6 +339,10 @@ if (typeof window !== 'undefined') {
   let tool;
   if (window.__voiceToken) {
     document.documentElement.classList.add('desktop');
+    if (window.__voiceDev) {
+      document.title = 'Skydive Voice Dev';
+      document.querySelector('h1').textContent = document.title;
+    }
     document.addEventListener('mousedown', event =>
       startWindowDrag(event, window.webkit?.messageHandlers?.svDrag));
   }

@@ -13,6 +13,8 @@ src-tauri/icons/
 dist/
 .task-backups/
 .playwright-cli/
+# Local product videos, captions and promotional assets
+/media/
 # Pre-release local notes, including private paths and historical test results
 /DESKTOP*.md
 /*-VERIFICATION.md

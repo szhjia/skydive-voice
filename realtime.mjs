@@ -244,20 +244,23 @@ export class VoiceSession {
     this.closeTransport();
     this.emit(this.phase === 'connected' ? 'idle' : this.phase);
   }
-  monitorPreview(turn) {
+  monitorPlayback(turn) {
     const meter = this.meter = turn.context.createAnalyser();
     meter.fftSize = 4096;
     const samples = new Float32Array(meter.fftSize);
     this.output.connect(meter);
     meter.connect(turn.context.destination);
-    // A server buffer event does not prove a non-silent frame reached Web Audio.
+    // Keep watching the local stream through the last syllable. WebRTC media
+    // and the server's data-channel events do not share a playout clock.
     turn.checkSignal = () => {
-      if (turn !== this.turn || turn.hasSignal) return;
+      if (turn !== this.turn) return;
       meter.getFloatTimeDomainData(samples);
       if (!samples.some(value => Math.abs(value) > 0.001)) return;
-      turn.hasSignal = true;
-      clearInterval(this.meterTimer);
-      this.emit('playing');
+      turn.quietSince = turn.context.currentTime;
+      if (!turn.hasSignal) {
+        turn.hasSignal = true;
+        this.emit('playing');
+      }
     };
     this.meterTimer = setInterval(turn.checkSignal, 40);
   }
@@ -274,8 +277,7 @@ export class VoiceSession {
         if (Date.now() >= turn.expires) return this.fail('timeout');
         if (turn.context.state !== 'running') return this.fail('audio');
         this.output = turn.context.createMediaStreamSource(this.stream);
-        if (turn.previewContext) this.monitorPreview(turn);
-        else this.output.connect(turn.context.destination);
+        this.monitorPlayback(turn);
       } else {
         turn.chunks = [];
         const recorder = this.recorder = this.recorderFactory(this.stream);
@@ -306,10 +308,7 @@ export class VoiceSession {
     if (event.type === 'response.created') turn.id = event.response?.id;
     const id = event.response_id ?? event.response?.id;
     if (turn.id && id && id !== turn.id) return;
-    if (event.type === 'output_audio_buffer.started' && turn.context) {
-      if (turn.previewContext) turn.checkSignal();
-      else this.emit('playing');
-    }
+    if (event.type === 'output_audio_buffer.started' && turn.context) turn.checkSignal();
     if (event.type === 'response.output_audio_transcript.delta' && typeof event.delta === 'string' && !turn.context) {
       this.transcript = (this.transcript + event.delta).slice(0,12000);
       this.emit('generating');
@@ -321,17 +320,30 @@ export class VoiceSession {
     if (event.type === 'output_audio_buffer.stopped') turn.drained = true;
     if (turn.completed && turn.drained) {
       turn.finishing = true;
+      if (turn.context) {
+        turn.quietSince = turn.context.currentTime;
+        turn.checkSignal();
+      }
       this.drainTimer = setTimeout(() => this.finish(turn),this.drainMs);
     }
   }
   finish(turn) {
     if (turn !== this.turn) return;
     if (turn.context) {
-      if (turn.context.state !== 'running') return this.fail('audio');
-      if (turn.previewContext) {
-        turn.checkSignal();
-        if (!turn.hasSignal) return this.fail('silent');
+      const context = turn.context;
+      if (context.state !== 'running') return this.fail('audio');
+      turn.checkSignal();
+      // Measure quiet in rendered audio time, not elapsed wall time. Allow
+      // late first frames and slower output devices. The turn deadline still
+      // bounds a stalled audio clock or a stream that never becomes quiet.
+      const latencyMs = 1000 * ((context.baseLatency || 0) + (context.outputLatency || 0));
+      const requiredMs = turn.hasSignal ? Math.max(this.drainMs, latencyMs) : this.drainMs * 4;
+      const remaining = requiredMs - 1000 * (context.currentTime - turn.quietSince);
+      if (remaining > 0) {
+        this.drainTimer = setTimeout(() => this.finish(turn), Math.max(40, Math.min(remaining, 250)));
+        return;
       }
+      if (!turn.hasSignal) return this.fail('silent');
       this.clearTurn(true);
       if (!this.persistent || Date.now() >= this.expires) this.closeTransport();
       this.emit(this.connected ? 'connected' : 'idle');
