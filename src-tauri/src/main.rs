@@ -143,6 +143,31 @@ fn checked_url(value: &str) -> Result<tauri::Url, String> {
     Ok(url)
 }
 
+fn show_settings(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn tray_icon() -> tauri::image::Image<'static> {
+    let pixels: &[u8; 36 * 36 * 4] = include_bytes!("../icons/tray.rgba");
+    tauri::image::Image::new(pixels, 36, 36)
+}
+
+extern "C" {
+    fn sv_configure_window(view: *mut std::ffi::c_void);
+}
+
+fn window_effects() -> tauri::utils::config::WindowEffectsConfig {
+    use tauri::window::{Effect, EffectsBuilder};
+    EffectsBuilder::new()
+        .effects([Effect::LiquidGlassRegular, Effect::UnderWindowBackground])
+        .radius(18.0)
+        .build()
+}
+
 fn main() {
     let (mock, runtime) = match options(std::env::args().skip(1)) {
         Ok(value) => value,
@@ -152,30 +177,108 @@ fn main() {
         }
     };
     let app = tauri::Builder::default()
+        .menu(|app| {
+            use tauri::menu::{Menu, PredefinedMenuItem as Item, Submenu};
+            let application = Submenu::with_items(
+                app,
+                &app.package_info().name,
+                true,
+                &[
+                    &Item::about(app, None, None)?,
+                    &Item::separator(app)?,
+                    &Item::minimize(app, None)?,
+                    &Item::close_window(app, None)?,
+                    &Item::hide(app, None)?,
+                    &Item::separator(app)?,
+                    &Item::quit(app, None)?,
+                ],
+            )?;
+            let edit = Submenu::with_items(
+                app,
+                "Edit",
+                true,
+                &[
+                    &Item::undo(app, None)?,
+                    &Item::redo(app, None)?,
+                    &Item::separator(app)?,
+                    &Item::cut(app, None)?,
+                    &Item::copy(app, None)?,
+                    &Item::paste(app, None)?,
+                    &Item::select_all(app, None)?,
+                ],
+            )?;
+            Menu::with_items(app, &[&application, &edit])
+        })
         .setup(move |app| {
             let resources = app.path().resource_dir()?.join("voice");
             let (backend, url, init) =
                 start_backend(resources, mock, runtime).map_err(std::io::Error::other)?;
             let origin = url.origin();
             app.manage(Mutex::new(Some(backend)));
-            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
-                .title(if mock {
-                    "Skydive Voice · OFFLINE MOCK"
-                } else {
-                    "Skydive Voice"
+            use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+            let name = if mock {
+                "Skydive Voice Mock"
+            } else {
+                "Skydive Voice"
+            };
+            let settings = MenuItem::with_id(app, "settings-voice", name, true, None::<&str>)?;
+            let quit = PredefinedMenuItem::quit(app, None)?;
+            let menu = Menu::with_items(app, &[&settings, &quit])?;
+            tauri::tray::TrayIconBuilder::new()
+                .icon(tray_icon())
+                .icon_as_template(true)
+                .tooltip(name)
+                .menu(&menu)
+                .on_menu_event(|handle, event| {
+                    if event.id().as_ref() == "settings-voice" {
+                        show_settings(handle);
+                    }
                 })
-                .initialization_script(init)
-                .inner_size(540.0, 530.0)
-                .min_inner_size(460.0, 470.0)
-                .incognito(true)
-                .on_navigation(move |next| next.origin() == origin)
-                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                .build()?;
+                .build(app)?;
+            let window =
+                tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
+                    .title(if mock {
+                        "Skydive Voice · OFFLINE MOCK"
+                    } else {
+                        "Skydive Voice"
+                    })
+                    .initialization_script(init)
+                    .background_throttling(
+                        tauri::utils::config::BackgroundThrottlingPolicy::Disabled,
+                    )
+                    .inner_size(508.0, 526.0)
+                    .resizable(false)
+                    .maximizable(false)
+                    .fullscreen(false)
+                    .title_bar_style(tauri::TitleBarStyle::Overlay)
+                    .hidden_title(true)
+                    .transparent(true)
+                    .effects(window_effects())
+                    .center()
+                    .incognito(true)
+                    .on_navigation(move |next| next.origin() == origin)
+                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                    .build()?;
+            window.with_webview(|web| {
+                // Tauri lends the WKWebView on the main thread for this callback.
+                unsafe { sv_configure_window(web.inner()) };
+            })?;
+            let main = window.clone();
+            window.on_window_event(move |event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if main.hide().is_ok() {
+                        api.prevent_close();
+                    }
+                }
+            });
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("Desktop startup failed; no Key or request details are logged");
     app.run(|handle, event| {
+        if let tauri::RunEvent::Reopen { .. } = &event {
+            show_settings(handle);
+        }
         if matches!(
             event,
             tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
@@ -218,4 +321,24 @@ mod tests {
             assert!(options(args.into_iter().map(String::from)).is_err());
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn template_icon_has_transparency_and_ink() {
+    let icon = tray_icon();
+    assert_eq!(icon.width(), 36);
+    assert_eq!(icon.height(), 36);
+    assert!(icon.rgba().chunks_exact(4).any(|px| px[3] == 255));
+    assert!(icon.rgba().chunks_exact(4).any(|px| px[3] == 0));
+}
+
+#[cfg(test)]
+#[test]
+fn glass_has_an_older_macos_fallback() {
+    use tauri::window::Effect;
+    assert!(matches!(
+        window_effects().effects.as_slice(),
+        [Effect::LiquidGlassRegular, Effect::UnderWindowBackground]
+    ));
 }

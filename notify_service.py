@@ -11,6 +11,7 @@ import subprocess
 import threading
 from collections import deque
 from pathlib import Path
+from live_speech import LiveSpeech, VOICES
 
 MAX_WAV = 1440044  # 30s, mono PCM16, 24kHz, canonical 44-byte header
 MAX_MESSAGE = 16384
@@ -55,6 +56,32 @@ class Notifications:
         self.player = player or self.play_system
         self.next_id = 0
         self.clip = self.root / 'complete.wav'
+        self.live = LiveSpeech()
+        self.preference = self.root / 'voice'
+        self.voice = VOICES[0]
+        try:
+            fd = os.open(self.preference, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, 'rb') as source:
+                if stat.S_ISREG(os.fstat(fd).st_mode):
+                    name = source.read(32).decode('ascii')
+                    if name in VOICES:
+                        self.voice = name
+        except (OSError, UnicodeError):
+            pass
+
+    def set_voice(self, voice):
+        if voice not in VOICES:
+            raise ValueError()
+        with self.mutex:
+            temporary = self.root / 'voice.pending'
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                with os.fdopen(fd, 'w') as output:
+                    output.write(voice)
+                os.replace(temporary, self.preference)
+                self.voice = voice
+            finally:
+                temporary.unlink(missing_ok=True)
 
     def save(self, raw):
         validate_wav(raw)
@@ -108,12 +135,21 @@ class Notifications:
         op = request.get('op')
         if op in ('status', 'list') and set(request) == {'op'}:
             return {'ok': True, 'mode': 'mock' if self.mock else 'manual',
+                    'speech': self.live.status(), 'voice': self.voice,
                     'clips': ['complete'] if self.has_clip() else []}
-        if op == 'show' and set(request) == {'op', 'text'}:
+        if op in ('show', 'speak') and set(request) == {'op', 'text'}:
             text = request['text']
             if (not isinstance(text, str) or not text.strip() or len(text) > 2000
+                    or any(0xd800 <= ord(c) <= 0xdfff for c in text)
                     or any(ord(c) < 32 and c not in '\n\t' for c in text)):
                 raise ValueError('Expected 1-2000 text characters without control codes')
+            if op == 'speak':
+                if not self.play_lock.acquire(blocking=False):
+                    return {'ok': False, 'code': 'busy'}
+                try:
+                    return self.live.speak(text)
+                finally:
+                    self.play_lock.release()
             with self.mutex:
                 if len(self.queue) >= 10:
                     return {'ok': False, 'code': 'queue_full'}
@@ -132,7 +168,7 @@ class Notifications:
                 return {'ok': False, 'code': 'cache_or_playback_unavailable'}
             finally:
                 self.play_lock.release()
-        raise ValueError('Only status, list, show text, and play complete are allowed')
+        raise ValueError('Unsupported notification')
 
 
 class UnixServer(socketserver.ThreadingUnixStreamServer):
@@ -190,6 +226,7 @@ class NotificationServer:
             raise
 
     def close(self):
+        self.state.live.close()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
@@ -203,11 +240,11 @@ def send(request, runtime=None):
     info = target.lstat()
     if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError('Unsafe notification socket')
-    raw = json.dumps(request).encode() + b'\n'
+    raw = json.dumps(request, ensure_ascii=False).encode() + b'\n'
     if len(raw) > MAX_MESSAGE:
         raise ValueError('Notification too large')
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(40)
+        client.settimeout(110 if request.get('op') == 'speak' else 40)
         client.connect(str(target))
         client.sendall(raw)
         with client.makefile('rb') as response:

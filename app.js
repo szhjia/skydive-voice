@@ -1,34 +1,48 @@
 import {VoiceSession, signalCall, VOICES, validate} from './realtime.mjs';
+import {attachPicker} from "./pickers.mjs";
 import {messages, resolveLanguage, messageFor} from './i18n.mjs';
 import {createMock} from './mock.mjs';
-import {bindNotifications, saveClip} from './notifications.mjs';
+import {bindNotifications, saveClip, liveClient} from './notifications.mjs';
 
 export function mount(doc, mode, deps = {}) {
   const el = id => doc.getElementById(id);
   const key = el('api-key'), voice = el('voice'), language = el('language');
   const native = !!mode.keychain && !mode.mock;
+  const pickers = doc.defaultView ? [attachPicker(language), attachPicker(voice)] : [];
   const request = deps.notificationFetch ?? fetch;
   let active = true, writing = false, memoryKey = '', saved = native && mode.saved === true;
   let state = {phase:'idle'}, feedback = '', error = mode.saved === null ? 'keychain' : '';
-  let t, isAlert = false;
+  let t, isAlert = false, live = null, opening = false, output = null;
+  let generation = 0;
+  const client = liveClient(mode.token, request);
+  const credentials = () => ({
+    apiKey:native ? undefined : memoryKey || (mode.mock ? 'offline' : ''),
+    useKeychain:native, voice:voice.value
+  });
 
   function render() {
     const busy = ['connecting','generating','playing'].includes(state.phase);
     const dirty = key.value.length > 0;
+    el('live').hidden = !mode.desktop;
+    el('connection').textContent = opening ? t.connecting : !live ? t.off : state.connected ? t.on : t.standby;
+    el('live').classList.toggle('enabled', !!live && state.connected);
+    el('connect').textContent = opening || live ? t.disconnect : t.connect;
+    el('connect').disabled = writing || (!live && !opening && (busy || dirty || (!saved && !mode.mock)));
     key.placeholder = saved ? (native ? t.stored : t.session) : t.placeholder;
-    key.disabled = voice.disabled = language.disabled = busy || writing;
+    key.disabled = voice.disabled = language.disabled = busy || opening || writing;
+    for (const sync of pickers) sync();
     el('save').hidden = saved && !dirty;
     el('save').disabled = !dirty || busy || writing;
     el('clear').hidden = !saved || dirty;
     el('clear').disabled = writing;
-    el('speak').disabled = writing || (!busy && state.phase !== 'blocked' && (dirty || (!saved && !mode.mock)));
+    el('speak').disabled = writing || opening || (!busy && state.phase !== 'blocked' && (dirty || (!saved && !mode.mock)));
     el('speak').textContent = busy ? t.stop : state.phase === 'blocked' ? t.play : t.test;
     el('alert-row').hidden = !mode.desktop || feedback === 'used' ||
       (state.phase !== 'ready' && !(isAlert && (busy || state.phase === 'blocked')));
     el('test-alert').hidden = isAlert;
-    el('test-alert').disabled = dirty || writing;
+    el('test-alert').disabled = dirty || writing || opening;
     el('save-clip').hidden = !isAlert || state.phase !== 'ready';
-    el('save-clip').disabled = writing;
+    el('save-clip').disabled = writing || opening;
     el('status').textContent = t[feedback] || (busy ? t[state.phase] : '');
     el('error').hidden = !error;
     el('error').textContent = error ? messageFor(error, language.value) : '';
@@ -50,9 +64,10 @@ export function mount(doc, mode, deps = {}) {
     peerFactory: () => new RTCPeerConnection({iceServers:[]})
   };
   const session = new VoiceSession({
-    ...transport, recorderFactory: stream => new MediaRecorder(stream), audioFactory: () => new Audio(),
+    ...transport, persistent:!!mode.desktop, recorderFactory: stream => new MediaRecorder(stream), audioFactory: () => new Audio(),
     onState: next => {
       state = next;
+      if (next.phase === 'playing' && next.connected && !live) session.coolDown();
       error = next.code || '';
       feedback = '';
       render();
@@ -66,12 +81,74 @@ export function mount(doc, mode, deps = {}) {
     option.textContent = value[0].toUpperCase() + value.slice(1);
     voice.append(option);
   }
-  voice.value = VOICES[0];
+  voice.value = VOICES.includes(mode.voice) ? mode.voice : VOICES[0];
+  let storedVoice = voice.value;
   key.value = '';
   translate();
-  language.addEventListener('change', () => { session.stop(); translate(); });
-  voice.addEventListener('change', () => { if (!voice.disabled) session.stop(); });
+  language.addEventListener('change', () => { session.discardPreview(); translate(); });
+  voice.addEventListener('change', async () => {
+    if (voice.disabled || voice.value === storedVoice) return;
+    session.stop();
+    if (!mode.desktop) { storedVoice = voice.value; render(); return; }
+    writing = true;
+    render();
+    try {
+      const response = await request('/api/voice', {
+        method:'POST', headers:{'Content-Type':'application/json','X-Local-Token':mode.token},
+        body:JSON.stringify({voice:voice.value}), credentials:'omit', cache:'no-store', redirect:'error'
+      });
+      if (!response.ok || (await response.json()).voice !== voice.value) throw new Error();
+      storedVoice = voice.value;
+    } catch {
+      voice.value = storedVoice;
+      error = 'preference';
+    } finally { writing = false; render(); }
+  });
   key.addEventListener('input', () => { error = ''; render(); });
+
+  function disconnect() {
+    ++generation;
+    opening = false;
+    live?.close();
+    live = null;
+    output?.close().catch(() => {});
+    output = null;
+    session.stop();
+  }
+
+  async function speakLocal(text, expires) {
+    if (!active || !live || session.busy || opening || writing || key.value || state.phase === 'blocked') return 'busy';
+    isAlert = false;
+    if (output.state !== 'running') { error = 'audio'; render(); return 'failed'; }
+    return await session.speak({...credentials(),text},output,expires) ? 'played' : 'failed';
+  }
+
+  el('connect').addEventListener('click', async event => {
+    if (!active || !mode.desktop || !event.isTrusted || el('connect').disabled) return;
+    if (live || opening) return disconnect();
+    const attempt = ++generation;
+    opening = true;
+    render();
+    try {
+      output = new (deps.Context ?? AudioContext)();
+      await output.resume();
+      if (generation !== attempt) return;
+      if (!await session.connect(credentials())) {
+        const reason = error;
+        if (generation === attempt) { disconnect(); error = reason || 'network'; render(); }
+        return;
+      }
+      if (generation !== attempt) return;
+      const channel = await client.open();
+      if (generation !== attempt) { channel.close(); return; }
+      live = channel;
+      opening = false;
+      render();
+      await channel.listen(speakLocal);
+    } catch {
+      if (generation === attempt) { disconnect(); error = 'offline'; render(); }
+    }
+  });
 
   async function updateKey(clear) {
     if (!active || writing) return;
@@ -81,7 +158,7 @@ export function mount(doc, mode, deps = {}) {
       catch { error = 'key'; render(); return; }
     }
     writing = true;
-    session.stop();
+    disconnect();
     try {
       if (native) {
         const response = await request('/api/key', {
@@ -113,8 +190,7 @@ export function mount(doc, mode, deps = {}) {
       error = 'capability'; render(); return;
     }
     isAlert = alert;
-    session.start({apiKey:native ? undefined : memoryKey || (mode.mock ? 'offline' : ''),
-      useKeychain:native, text:alert ? t.alert : t.sample, voice:voice.value});
+    session.start({...credentials(), text:alert ? t.alert : t.sample});
   }
   el('save-clip').addEventListener('click', async event => {
     if (!active || !event.isTrusted || !mode.desktop || !isAlert || writing || state.phase !== 'ready' || !session.blob) return;
@@ -133,12 +209,24 @@ export function mount(doc, mode, deps = {}) {
     notices.dispose();
     memoryKey = key.value = '';
     saved = false;
-    session.stop();
+    disconnect();
   }};
+}
+
+export function startWindowDrag(event, handler) {
+  if (!handler || !event.isTrusted || event.button !== 0 || event.detail !== 1 ||
+      event.target.closest('input, button, select, option, .picker, label, textarea, a, [contenteditable], #notification-text, #error')) return;
+  event.preventDefault();
+  handler.postMessage(null);
 }
 
 if (typeof window !== 'undefined') {
   let tool;
+  if (window.__voiceToken) {
+    document.documentElement.classList.add('desktop');
+    document.addEventListener('mousedown', event =>
+      startWindowDrag(event, window.webkit?.messageHandlers?.svDrag));
+  }
   window.addEventListener('pagehide', () => tool?.dispose());
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
   const headers = window.__voiceToken ? {'X-Local-Token':window.__voiceToken} : {};

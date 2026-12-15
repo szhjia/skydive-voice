@@ -59,3 +59,40 @@ export function bindNotifications(doc, {token, desktop}, unavailable, fetchImpl=
   poll();
   return {poll, dispose() { active = false; clearInterval(timer); }};
 }
+
+// Long-poll the authenticated loopback service only while CLI speech is enabled.
+// Completing a job is a separate operation: a lost reply must never re-speak it.
+export function liveClient(token, request = fetch) {
+  async function post(data, signal) {
+    const response = await request('/api/live', {
+      method:'POST', headers:{'Content-Type':'application/json','X-Local-Token':token},
+      body:JSON.stringify(data), signal, credentials:'omit', cache:'no-store', redirect:'error'
+    });
+    if (!response.ok) throw new Error('local');
+    return response.json();
+  }
+  return {
+    async open() {
+      const {session} = await post({op:'enable'});
+      if (!session) throw new Error('local');
+      const controller = new AbortController();
+      const {signal} = controller;
+      return {
+        async listen(speak) {
+          while (!signal.aborted) {
+            const job = await post({op:'next',session},signal);
+            if (signal.aborted) return;
+            if (job.closed) throw new Error('closed');
+            if (!job.id) continue;
+            const result = Date.now() < job.expires ? await speak(job.text, job.expires) : 'failed';
+            if (!signal.aborted) await post({op:'finish',session,id:job.id,result},signal);
+          }
+        },
+        close() {
+          controller.abort();
+          post({op:'disable',session}).catch(() => {});
+        }
+      };
+    }
+  };
+}

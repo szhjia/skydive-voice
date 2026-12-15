@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""No Key arguments or synthesis commands. No auto-start or arbitrary execution."""
+"""Local notifications with optional connected speech. No auto-start or arbitrary execution."""
 import argparse
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ from notify_service import send, default_runtime
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Local cached playback / text inbox; never accepts API keys.')
+    parser = argparse.ArgumentParser(description='Skydive Voice local notifications')
     parser.add_argument('--runtime-dir', type=Path, help='Private runtime directory, normally omit')
     parser.add_argument('--mock', action='store_true', help='Contact the separate offline Mock app runtime')
     sub = parser.add_subparsers(dest='op', required=True)
@@ -15,11 +15,13 @@ def main():
     sub.add_parser('list')
     show = sub.add_parser('show', help='Display text only; never synthesize')
     show.add_argument('--text', required=True)
+    speak = sub.add_parser('speak', help='Speak text through the enabled desktop session')
+    speak.add_argument('text')
     play = sub.add_parser('play', help='Play the pre-saved fixed audio slot, offline')
     play.add_argument('clip', choices=['complete'])
     args = parser.parse_args()
     request = {'op': args.op}
-    if args.op == 'show':
+    if args.op in ('show', 'speak'):
         request['text'] = args.text
     elif args.op == 'play':
         request['clip'] = args.clip

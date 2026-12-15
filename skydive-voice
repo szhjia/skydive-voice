@@ -1,0 +1,2 @@
+#!/bin/zsh
+exec /usr/bin/python3 -I -B -c 'import sys,runpy; from pathlib import Path; script=Path(sys.argv.pop(1)); sys.path.insert(0,str(script.parent)); runpy.run_path(str(script),run_name="__main__")' "${0:A:h}/voice-notify.py" "$@"

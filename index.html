@@ -11,7 +11,7 @@
 <body>
 <main>
   <header>
-    <div class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="mark" aria-hidden="true"></div>
     <h1>Skydive Voice</h1>
     <select id="language" aria-label="Language" disabled>
       <option value="en">English</option><option value="zh">简体中文</option>
@@ -31,6 +31,10 @@
     <div class="row">
       <select id="voice" disabled></select>
       <button type="button" id="speak" disabled>Test voice</button>
+    </div>
+    <div class="live row" id="live" hidden>
+      <span id="connection" role="status"></span>
+      <button type="button" id="connect" disabled>Connect</button>
     </div>
     <div class="sample">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">

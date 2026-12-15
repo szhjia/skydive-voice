@@ -6,10 +6,14 @@ export const READ_INSTRUCTIONS = 'Read aloud exactly the text in the user messag
 export class VoiceError extends Error {
   constructor(code) { super(code); this.name = 'VoiceError'; this.code = code; }
 }
-export function validate({apiKey, text, voice, useKeychain}) {
+function validateConnection({apiKey, voice, useKeychain}) {
   if (!useKeychain && (typeof apiKey !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(apiKey))) throw new VoiceError('key');
-  if (typeof text !== 'string' || !text.trim() || [...text].length > MAX_TEXT) throw new VoiceError('text');
   if (!VOICES.includes(voice)) throw new VoiceError('voice');
+}
+export function validate(input) {
+  validateConnection(input);
+  const {text} = input;
+  if (typeof text !== 'string' || !text.trim() || [...text].length > MAX_TEXT) throw new VoiceError('text');
 }
 export function responseEvent(text) {
   return {type:'response.create', response:{conversation:'none', output_modalities:['audio'],
@@ -50,121 +54,260 @@ export function waitForIce(pc, signal) {
   });
 }
 
-// One user action -> one peer/call -> one response -> in-memory audio -> close peer.
-// No microphone, persistent conversation, automatic retry, filesystem, or storage.
+// A peer can outlive a turn. Never record silence between turns, retain the
+// handshake credential, or send a second response for the same request.
 export class VoiceSession {
   constructor({signal, peerFactory, recorderFactory, audioFactory, urls = URL,
-               onState = () => {}, timeoutMs = 90000, drainMs = 650}) {
-    Object.assign(this,{signal,peerFactory,recorderFactory,audioFactory,urls,onState,timeoutMs,drainMs});
-    this.epoch=0; this.phase='idle'; this.transcript=''; this.blob=null; this.url=null; this.audio=null;
+               onState = () => {}, timeoutMs = 90000, drainMs = 650,
+               persistent = false, lifetimeMs = 58 * 60 * 1000}) {
+    Object.assign(this, {signal,peerFactory,recorderFactory,audioFactory,urls,onState,
+      timeoutMs,drainMs,persistent,lifetimeMs});
+    this.epoch = 0;
+    this.phase = 'idle';
+    this.transcript = '';
+    this.audio = this.blob = this.url = null;
   }
+  get busy() { return ['connecting','generating','playing'].includes(this.phase); }
+  get connected() { return !!(this.ready && this.dc?.readyState === 'open' && this.stream); }
   emit(phase, code) {
-    this.phase=phase;
-    this.onState({phase,code,hasAudio:!!this.blob,transcript:this.transcript});
+    this.phase = phase;
+    this.onState({phase,code,connected:this.connected,hasAudio:!!this.blob,transcript:this.transcript});
   }
   releaseAudio() {
-    if(this.audio) {this.audio.onended=null;this.audio.onerror=null;this.audio.pause();this.audio.removeAttribute('src');this.audio.load();}
-    if(this.url) this.urls.revokeObjectURL(this.url);
-    this.audio=null;this.blob=null;this.url=null;
+    if (this.audio) {
+      this.audio.onended = this.audio.onerror = null;
+      this.audio.pause();
+      this.audio.removeAttribute('src');
+      this.audio.load();
+    }
+    if (this.url) this.urls.revokeObjectURL(this.url);
+    this.audio = this.blob = this.url = null;
+  }
+  clearTurn(result = false) {
+    clearTimeout(this.deadline);
+    clearTimeout(this.drainTimer);
+    this.output?.disconnect();
+    this.output = null;
+    const recorder = this.recorder;
+    if (recorder) {
+      recorder.ondataavailable = recorder.onstop = recorder.onerror = null;
+      try { if (recorder.state !== 'inactive') recorder.stop(); } catch {}
+    }
+    this.recorder = null;
+    const turn = this.turn;
+    this.turn = null;
+    turn?.resolve?.(result);
   }
   closeTransport() {
-    clearTimeout(this.deadline);clearTimeout(this.drainTimer);
+    clearTimeout(this.expiry);
+    clearTimeout(this.previewTimer);
     this.abort?.abort();
-    if(this.dc) {this.dc.onmessage=null;this.dc.onopen=null;this.dc.onclose=null;this.dc.onerror=null;try{this.dc.close();}catch{}}
-    if(this.pc) {this.pc.ontrack=null;this.pc.onconnectionstatechange=null;try{this.pc.close();}catch{}}
-    this.stream?.getTracks().forEach(t=>t.stop());
-    if(this.recorder) {this.recorder.ondataavailable=null;this.recorder.onstop=null;this.recorder.onerror=null;
-      try {if(this.recorder.state!=='inactive')this.recorder.stop();}catch{}}
-    this.pc=this.dc=this.stream=this.recorder=this.abort=null;this.chunks=[];
+    if (this.dc) {
+      this.dc.onmessage = this.dc.onopen = this.dc.onclose = this.dc.onerror = null;
+      this.dc.close();
+    }
+    if (this.pc) {
+      this.pc.ontrack = this.pc.onconnectionstatechange = null;
+      this.pc.close();
+    }
+    this.stream?.getTracks().forEach(t => t.stop());
+    this.pc = this.dc = this.stream = this.abort = null;
+    this.ready = false;
   }
-  stop() {++this.epoch;this.closeTransport();this.releaseAudio();this.transcript='';this.emit('idle');}
-  fail(code, epoch) {
-    if(epoch!==this.epoch) return;
-    ++this.epoch;this.closeTransport();this.releaseAudio();this.emit('error',code);
+  reset() {
+    ++this.epoch;
+    this.clearTurn();
+    this.closeTransport();
+    this.releaseAudio();
+    this.transcript = '';
   }
-  async start(input) {
-    if(['connecting','generating','playing'].includes(this.phase)) return;
-    try {validate(input);}catch(e){this.stop();this.emit('error',e.code);return;}
-    this.stop();const epoch=this.epoch;this.transcript='';this.emit('connecting');
-    const current=()=>epoch===this.epoch;
+  coolDown() {
+    clearTimeout(this.previewTimer);
+    this.previewTimer = setTimeout(() => {
+      if (!this.turn && this.connected) this.lost();
+    },120000);
+  }
+  discardPreview() {
+    if (this.busy) return;
+    this.releaseAudio();
+    this.transcript = '';
+    this.emit(this.connected ? 'connected' : 'idle');
+  }
+  stop() { this.reset(); this.emit('idle'); }
+  fail(code) { this.reset(); this.emit('error',code); }
+
+  // Connect without generating. CLI playback requires a running audio context
+  // unlocked by the user's Connect gesture.
+  connect(input) {
+    return new Promise(resolve => this.begin(input, {connectOnly:true,resolve}));
+  }
+  speak(input, context, expires = Infinity) {
+    if (context?.state !== 'running') return Promise.resolve(false);
+    return new Promise(resolve => this.begin(input, {text:input.text, context, resolve, expires}));
+  }
+  start(input) { return this.begin(input, {text:input.text}); }
+
+  async begin(input, turn) {
+    if (this.busy) { turn.resolve?.(false); return; }
     try {
-      this.abort=new AbortController();this.chunks=[];
-      this.pc=this.peerFactory();
-      this.pc.addTransceiver('audio',{direction:'recvonly'});
-      this.dc=this.pc.createDataChannel('oai-events');
-      const pc=this.pc,dc=this.dc;
-      let sent=false,sessionReady=false,completed=false,drained=false,finishing=false;
-      const send=()=>{if(current()&&!sent&&sessionReady&&dc.readyState==='open'){
-        sent=true;dc.send(JSON.stringify(responseEvent(input.text)));this.emit('generating');
-      }};
-      const finish=()=>{if(!current()||!completed||!drained||finishing)return;
-        finishing=true;
-        if(!this.recorder || this.recorder.state==='inactive')return this.fail('audio',epoch);
-        this.drainTimer=setTimeout(()=>{
-          if(!current())return;
-          const recorder=this.recorder;
-          recorder.onstop=async()=>{
-            if(!current())return;
-            const blob=new Blob(this.chunks,{type:recorder.mimeType||'audio/webm'});
-            this.closeTransport();
-            if(!blob.size)return this.fail('audio',epoch);
-            this.blob=blob;this.url=this.urls.createObjectURL(blob);
-            await this.play(epoch);
-          };
-          recorder.stop();
-        },this.drainMs);
+      if (turn.connectOnly) validateConnection(input);
+      else validate(input);
+    } catch (e) {
+      turn.resolve?.(false);
+      this.fail(e.code);
+      return;
+    }
+    const reuse = this.connected && this.voice === input.voice && Date.now() < this.expires;
+    if (!reuse) this.reset();
+    else {
+      this.releaseAudio();
+      this.transcript = '';
+    }
+    clearTimeout(this.previewTimer);
+    this.turn = turn;
+    this.deadline = setTimeout(() => this.fail('timeout'), this.timeoutMs);
+    if (reuse) return this.sendWhenReady();
+    this.emit('connecting');
+    const epoch = this.epoch;
+    try {
+      this.voice = input.voice;
+      this.abort = new AbortController();
+      const pc = this.pc = this.peerFactory();
+      pc.addTransceiver('audio',{direction:'recvonly'});
+      const dc = this.dc = pc.createDataChannel('oai-events');
+      pc.ontrack = e => {
+        if (this.pc !== pc || this.stream) return;
+        this.stream = e.streams?.[0] || new MediaStream([e.track]);
+        this.sendWhenReady();
       };
-      this.pc.ontrack=e=>{
-        if(!current())return;
-        if(this.recorder)return;
-        try {
-          this.stream=e.streams?.[0] || new MediaStream([e.track]);
-          this.recorder=this.recorderFactory(this.stream);
-          this.recorder.ondataavailable=event=>{if(current()&&event.data.size)this.chunks.push(event.data);};
-          this.recorder.onerror=()=>this.fail('audio',epoch);
-          this.recorder.start(100);
-        }catch{this.fail('capability',epoch);}
+      pc.onconnectionstatechange = () => {
+        if (this.pc === pc && ['failed','disconnected','closed'].includes(pc.connectionState)) this.lost();
       };
-      this.pc.onconnectionstatechange=()=>{if(current()&&['failed','disconnected'].includes(pc.connectionState))this.fail('network',epoch);};
-      dc.onopen=send;
-      dc.onclose=()=>{if(current())this.fail('network',epoch);};
-      dc.onerror=()=>this.fail('network',epoch);
-      dc.onmessage=e=>{
-        if(!current())return;
-        let event;try{event=JSON.parse(e.data);}catch{return this.fail('realtime',epoch);}
-        if(event.type==='session.created'){sessionReady=true;send();}
-        if(event.type==='error')return this.fail('realtime',epoch); // Never echo raw server messages.
-        if(event.type==='response.output_audio_transcript.delta' && typeof event.delta==='string'){
-          this.transcript=(this.transcript+event.delta).slice(0,12000);this.emit('generating');
-        }
-        if(event.type==='response.done'){
-          if(event.response?.status!=='completed')return this.fail('incomplete',epoch);
-          completed=true;finish();
-        }
-        if(event.type==='output_audio_buffer.stopped'){drained=true;finish();}
+      dc.onopen = () => this.sendWhenReady();
+      dc.onclose = dc.onerror = () => { if (this.dc === dc) this.lost(); };
+      dc.onmessage = e => {
+        if (this.dc !== dc) return;
+        try { this.receive(JSON.parse(e.data)); }
+        catch { this.fail('realtime'); }
       };
-      this.deadline=setTimeout(()=>this.fail('timeout',epoch),this.timeoutMs);
-      const offer=await pc.createOffer();if(!current())return;
-      await pc.setLocalDescription(offer);if(!current())return;
-      await waitForIce(pc,this.abort.signal);if(!current())return;
-      // Local ICE credentials are SDP transport data, not API credentials.
-      const answer=await this.signal({apiKey:input.apiKey,sdp:pc.localDescription.sdp,voice:input.voice,signal:this.abort.signal});
-      if(!current())return;
+      const offer = await pc.createOffer();
+      if (epoch !== this.epoch) return;
+      await pc.setLocalDescription(offer);
+      if (epoch !== this.epoch) return;
+      await waitForIce(pc,this.abort.signal);
+      if (epoch !== this.epoch) return;
+      const answer = await this.signal({apiKey:input.apiKey,sdp:pc.localDescription.sdp,
+        voice:input.voice,signal:this.abort.signal});
+      if (epoch !== this.epoch) return;
       await pc.setRemoteDescription({type:'answer',sdp:answer});
-    }catch(e){this.fail(e instanceof VoiceError?e.code:'network',epoch);}
-  }
-  async play(epoch=this.epoch) {
-    if(!this.blob || epoch!==this.epoch)return;
-    if(!this.audio){
-      this.audio=this.audioFactory();this.audio.src=this.url;
-      this.audio.onended=()=>{if(epoch===this.epoch)this.emit('ready');};
-      this.audio.onerror=()=>this.fail('audio',epoch);
-    }
-    this.audio.currentTime=0;this.emit('playing');
-    try {await this.audio.play();}
-    catch(e){if(epoch!==this.epoch)return;
-      if(e?.name==='NotAllowedError')this.emit('blocked');else this.fail('audio',epoch);
+    } catch (e) {
+      if (epoch === this.epoch) this.fail(e instanceof VoiceError ? e.code : 'network');
     }
   }
-  replay() {if(['ready','blocked'].includes(this.phase))return this.play();}
+
+  lost() {
+    if (this.turn) return this.fail('network');
+    this.closeTransport();
+    this.emit(this.phase === 'connected' ? 'idle' : this.phase);
+  }
+  sendWhenReady() {
+    const turn = this.turn;
+    if (!turn || turn.sent || !this.connected) return;
+    if (turn.connectOnly) {
+      this.clearTurn(true);
+      this.emit('connected');
+      return;
+    }
+    try {
+      if (turn.context) {
+        if (Date.now() >= turn.expires) return this.fail('timeout');
+        if (turn.context.state !== 'running') return this.fail('audio');
+        this.output = turn.context.createMediaStreamSource(this.stream);
+        this.output.connect(turn.context.destination);
+      } else {
+        turn.chunks = [];
+        const recorder = this.recorder = this.recorderFactory(this.stream);
+        recorder.ondataavailable = event => {
+          if (turn === this.turn && event.data.size) turn.chunks.push(event.data);
+        };
+        recorder.onerror = () => { if (turn === this.turn) this.fail('audio'); };
+        recorder.start(100);
+      }
+      turn.sent = true;
+      this.dc.send(JSON.stringify(responseEvent(turn.text)));
+      delete turn.text;
+      this.emit('generating');
+    } catch { this.fail('capability'); }
+  }
+  receive(event) {
+    if (event.type === 'error') return this.fail('realtime');
+    if (event.type === 'session.created' && !this.ready) {
+      this.ready = true;
+      this.expires = Date.now() + this.lifetimeMs;
+      this.expiry = setTimeout(() => {
+        if (!this.turn) this.lost();
+      },this.lifetimeMs);
+      return this.sendWhenReady();
+    }
+    const turn = this.turn;
+    if (!turn?.sent || turn.finishing) return;
+    if (event.type === 'response.created') turn.id = event.response?.id;
+    const id = event.response_id ?? event.response?.id;
+    if (turn.id && id && id !== turn.id) return;
+    if (event.type === 'response.output_audio_transcript.delta' && typeof event.delta === 'string' && !turn.context) {
+      this.transcript = (this.transcript + event.delta).slice(0,12000);
+      this.emit('generating');
+    }
+    if (event.type === 'response.done') {
+      if (event.response?.status !== 'completed') return this.fail('incomplete');
+      turn.completed = true;
+    }
+    if (event.type === 'output_audio_buffer.stopped') turn.drained = true;
+    if (turn.completed && turn.drained) {
+      turn.finishing = true;
+      this.drainTimer = setTimeout(() => this.finish(turn),this.drainMs);
+    }
+  }
+  finish(turn) {
+    if (turn !== this.turn) return;
+    if (turn.context) {
+      if (turn.context.state !== 'running') return this.fail('audio');
+      this.clearTurn(true);
+      if (Date.now() >= this.expires) this.closeTransport();
+      this.emit(this.connected ? 'connected' : 'idle');
+      return;
+    }
+    const recorder = this.recorder;
+    if (!recorder || recorder.state === 'inactive') return this.fail('audio');
+    recorder.onstop = () => {
+      if (this.turn !== turn) return;
+      const blob = new Blob(turn.chunks,{type:recorder.mimeType || 'audio/webm'});
+      this.clearTurn();
+      if (!this.persistent || Date.now() >= this.expires) this.closeTransport();
+      if (!blob.size) return this.fail('audio');
+      this.blob = blob;
+      this.url = this.urls.createObjectURL(blob);
+      this.play();
+    };
+    try { recorder.stop(); } catch { this.fail('audio'); }
+  }
+  async play() {
+    if (!this.blob) return;
+    if (!this.audio) {
+      this.audio = this.audioFactory();
+      this.audio.src = this.url;
+      this.audio.onended = () => this.emit('ready');
+      this.audio.onerror = () => this.fail('audio');
+    }
+    const audio = this.audio;
+    audio.currentTime = 0;
+    this.emit('playing');
+    try { await audio.play(); }
+    catch (e) {
+      if (audio !== this.audio) return;
+      if (e?.name === 'NotAllowedError') this.emit('blocked');
+      else this.fail('audio');
+    }
+  }
+  replay() { if (['ready','blocked'].includes(this.phase)) return this.play(); }
 }
