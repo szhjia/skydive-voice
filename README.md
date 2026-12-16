@@ -12,7 +12,11 @@ Skydive Voice reads local notifications aloud through OpenAI Realtime. It runs i
 
 ## Codex and the CLI
 
-Click **Set up Codex** → **Copy prompt**. Paste it into a local Codex chat, review the proposed [AGENTS.md instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md) and add them once to your project. Start a new chat and authorize spoken summaries. Keep the installed app running and connected. To remove the integration, delete only the Skydive Voice section.
+Click **Set up Codex** → **Copy prompt**. Paste it into a local Codex chat and review the proposed [AGENTS.md instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md). Replace any previous Skydive Voice section, especially older rules that skip all questions. Start a new local chat and authorize reminders and results within your call budget. Keep the installed app running and connected. To remove the integration, delete only the Skydive Voice section.
+
+The main agent can give one short reminder when it needs a decision or missing information to proceed. It leaves the choices in the original chat. Progress, optional follow-ups and tool approvals stay silent. A pause for input does not count as a completed task. Each reminder, requested reading and final summary can cost a separate response.
+
+These instructions are best effort. The app receives explicit CLI calls. It does not monitor chats, punctuation or idle time. Codex [external notifications](https://learn.chatgpt.com/docs/config-file/config-advanced#notifications) cover turn completion. Structured input requests exist on [App Server](https://learn.chatgpt.com/docs/app-server#toolrequestuserinput) connections. This integration does not subscribe to them or install hooks.
 
 You can also call the CLI directly. From a source checkout, use `./skydive-voice` instead of the installed path.
 
@@ -24,6 +28,14 @@ voice="/Applications/Skydive Voice.app/Contents/Resources/voice/skydive-voice"
 ```
 
 `show` never speaks. `play complete` plays a previously saved clip offline. `speak` waits for playback and rejects overlapping requests. A `played` result confirms detected audio and subsequent silence, without guaranteeing every word was audible.
+
+For a required question, check `status` first. Skip unless `speech` is `enabled`. When `question_dedup` is true, use `speak --question "Which layout should I use?"`. Otherwise use plain `speak` once for compatibility. Never fall back after an attempted call. The flag requires a Codex-provided `CODEX_THREAD_ID`. The CLI hashes that ID with the whitespace-normalized reminder locally. The running service keeps up to 128 digests in memory for 120 seconds, including failed attempts. A repeat returns `duplicate_question` without another request. Reworded reminders can bypass the check and identical new questions in that window can be suppressed. Neither the ID nor the digest goes to the speech model.
+
+### Read options on demand
+
+If the Skydive assistant has permission to run local commands on this Mac, ask it to read specific, non-sensitive options from the original conversation. It must have the actual text and order. If the question is ambiguous, ask for clarification. Check `status` and, only with speech enabled and the user's permission, run plain `speak` once with all the options in one literal argument. For example, use `"$voice" speak -- 'A. Keep the layout. B. Change the spacing. C. Start over.'`. Pass dynamic text as one argument without shell evaluation. Without local command access, the assistant cannot invoke this CLI directly. Voice has no microphone, option lookup or answer channel. The assistant and user handle the decision in the original conversation.
+
+During **Test voice** and live `speak` playback, the greeting becomes a single line of captions. The bars show recent Web Audio signal levels. Captions use the streamed transcript when available and the requested text otherwise. They start on detected sound and advance at an estimated reading rate on the local audio clock. Pauses hold the text and the quiet tail can reveal remaining words. There are no word timestamps in this playback path, so captions can lead or lag the sound. Stopping or finishing restores the greeting. Captions add no API calls or recordings.
 
 ## Privacy and costs
 

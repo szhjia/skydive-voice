@@ -111,6 +111,8 @@ function fakeDocument(){
     'prompt-panel','codex-copy','codex-close','codex-feedback');
   const elements=Object.fromEntries(ids.map(id=>[id,{value:'',disabled:false,hidden:false,textContent:'',listeners:{},addEventListener(name,fn){this.listeners[name]=fn;},fire(name,event={}){return this.listeners[name]?.(event);}}]));
   elements.connection.dataset={};
+  elements.sample.dataset={};
+  elements.wave={d:'idle',getAttribute(name){return this[name];},setAttribute(name,value){this[name]=value;}};
   elements.toast.classList={toggle(name,on){elements.toast[name]=on;}};
   for (const id of ['language','api-key','voice','codex-close']) {
     elements[id].setAttribute=(name,value)=>{elements[id][name]=value;};
@@ -326,7 +328,9 @@ function streamOutput() {
   return {
     state:'running', started:0, ended:0, destination:{}, currentTime:0,
     createAnalyser() {
-      return {connect(){},disconnect(){},getFloatTimeDomainData:buffer=>{buffer[0]=this.silent?0:0.01;}};
+      return {connect(){},disconnect(){},getFloatTimeDomainData:buffer=>{
+        buffer.fill(this.silent ? 0 : this.level ?? 0.01);
+      }};
     },
     createMediaStreamSource() {
       return {connect:()=>this.started++,disconnect:()=>this.ended++};
@@ -343,6 +347,57 @@ class PreviewContext {
   async resume() { this.state='running'; }
   async close() { this.state='closed'; }
 }
+
+test('local audio gates preview captions across stop, error and late events',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  const doc=fakeDocument(),e=doc.elements,h=harness();
+  const app=mount(doc,{mock:true,token:'local'},{
+    Context:PreviewContext,streamPlayer:fakeStreamPlayer,languages:['zh'],
+    signal:h.session.signal,peerFactory:h.session.peerFactory
+  });
+  const click=()=>e.speak.fire('click',{isTrusted:true});
+  try {
+    for(const action of ['stop','error','dispose']) {
+      await click();
+      const context=app.session.turn.context;
+      context.silent=true;
+      h.ready();
+      h.event({type:'response.created',response:{id:action}});
+      h.event({type:'response.output_audio_transcript.delta',response_id:'old',delta:'STALE'});
+      h.event({type:'response.output_audio_transcript.delta',response_id:action,delta:'你好，世界。'});
+      h.event({type:'output_audio_buffer.started'});
+      t.mock.timers.tick(80);
+      assert.equal(e.sample.textContent,messages.zh.sample);
+      assert.equal(e.wave.d,'idle');
+      context.silent=false;
+      t.mock.timers.tick(40);
+      assert.equal(e.sample.textContent,'你');
+      const wave=e.wave.d;
+      assert.notEqual(wave,'idle');
+      context.level=.1;
+      context.currentTime=.24;
+      t.mock.timers.tick(40);
+      assert.equal(e.sample.textContent,'你好，');
+      assert.notEqual(e.wave.d,wave);
+      context.level=.0015;
+      context.currentTime=.9;
+      t.mock.timers.tick(40);
+      assert.equal(e.sample.textContent,'你好，');
+      const stale=app.session.turn.checkSignal;
+      if(action==='stop')await click();
+      if(action==='error')h.event({type:'error'});
+      if(action==='dispose')app.dispose();
+      stale();
+      h.event({type:'response.output_audio_transcript.done',transcript:'STALE'});
+      t.mock.timers.tick(1000);
+      assert.equal(e.wave.d,'idle');
+      assert.equal(e.sample.textContent,messages.zh.sample);
+      assert.equal(app.session.turn,null);
+      assert.equal(context.state,'closed');
+    }
+    assert.equal(h.sent.length,3);
+  } finally {app.dispose();}
+});
 
 test('web preview streams the exact visible Chinese greeting once, without recording or decoding a file',async()=>{
   const h=harness(),doc=fakeDocument(),e=doc.elements;
@@ -365,7 +420,11 @@ test('web preview streams the exact visible Chinese greeting once, without recor
     assert.match(h.sent[0].response.instructions,/verbatim/);
     h.event({type:'output_audio_buffer.started'});
     assert.equal(e.status.textContent,messages.zh.playing);
+    assert.equal(e.sample.textContent,'Hi，');
+    assert.notEqual(e.wave.d,'idle');
     h.done();await tick();
+    assert.equal(e.sample.textContent,messages.zh.sample);
+    assert.equal(e.wave.d,'idle');
     assert.equal(context.ended,1);assert.equal(context.state,'closed');
     assert.equal(h.closed,1);assert.equal(h.stoppedTracks,1);
     assert.equal(app.session.phase,'idle');assert.equal(app.session.blob,null);
@@ -582,7 +641,16 @@ test('desktop speech is opt-in and Disconnect releases the peer and local listen
     assert.equal(e['connection-label'].textContent,messages.en.opening);
     await tick();h.ready();await tick();
     assert.equal(h.sent.length,1);assert.equal(h.sent[0].response.input[0].content[0].text,'Dynamic speech');
+    h.event({type:'output_audio_buffer.started'});
+    assert.equal(e.sample.textContent.trim(),'Dynamic');
+    assert.notEqual(e.wave.d,'idle');
+    h.event({type:'response.output_audio_transcript.done',transcript:'Updated text'});
+    tool.session.turn.context.currentTime=1;
+    tool.session.turn.checkSignal();
+    assert.equal(e.sample.textContent,'Updated text');
     h.done();await tick();
+    assert.equal(e.sample.textContent,messages.en.sample);
+    assert.equal(e.wave.d,'idle');
     assert.equal(e.connection.dataset.state,'on');
     assert.equal(e['connection-label'].textContent,messages.en.on);
     assert.equal(requests[2].result,'played');

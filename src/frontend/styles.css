@@ -34,7 +34,12 @@ h1 { font-size: 24px; line-height: 1.15; letter-spacing: -.7px; margin: 0 }
   margin: var(--row-gap) 0; font-size: 14px;
 }
 .sample svg { flex: none; color: var(--accent) }
-#sample { flex: 1 }
+#sample { flex: 1; min-width: 0 }
+#sample[data-active=true] { font-weight: 500; white-space: nowrap; overflow: hidden }
+#sample[data-clipped=true] {
+  -webkit-mask-image: linear-gradient(to right, transparent, black 24px);
+  mask-image: linear-gradient(to right, transparent, black 24px);
+}
 .row + .row { margin-top: var(--row-gap) }
 button, input, select {
   border: 1px solid var(--line); background: var(--panel); border-radius: 9px;

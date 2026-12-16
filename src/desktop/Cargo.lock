@@ -2685,7 +2685,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
 name = "skydive-voice"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "cc",
  "security-framework",

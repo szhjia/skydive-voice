@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT / 'src/backend'))
 KEY = "offline-test-only"
 OFFER = "v=0\r\nFAKE-OFFLINE-SDP\r\n"
 PUBLIC_ASSETS = ('index.html', 'styles.css', 'sv.svg', 'app.js', 'pickers.mjs',
-                 'realtime.mjs', 'mock.mjs', 'i18n.mjs', 'notifications.mjs')
+                 'realtime.mjs', 'captions.mjs', 'mock.mjs', 'i18n.mjs', 'notifications.mjs')
 
 
 def wav():

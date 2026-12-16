@@ -12,7 +12,7 @@ test('each locale proposes manual AGENTS.md setup with the same local speech con
     assert.deepEqual(Object.keys(setup).sort(),Object.keys(codexSetup('en')).sort());
     for(const value of Object.values(setup))assert.ok(value.trim());
     for(const value of ['AGENTS.md','Skydive Voice',cli,'status','speech','enabled','speak',
-      '15','OpenAI',setup.timing,setup.summary,setup.requires,setup.privacy]){
+      '15','OpenAI',setup.timing,setup.question,setup.summary,setup.invoke,setup.requires,setup.privacy]){
       assert.ok(setup.promptText.includes(value),value);
     }
     assert.equal(setup.promptText.split(cli).length,2);
@@ -24,6 +24,23 @@ test('each locale proposes manual AGENTS.md setup with the same local speech con
   assert.match(codexSetup('zh').promptText,/重连时可能向 OpenAI 发送 API 密钥/);
   assert.match(codexSetup('zh').promptText,/不重试/);
   assert.match(codexSetup('zh').promptText,/亲自发起首次真实任务/);
+});
+
+test('all setup prompts separate required input from progress, approvals and completion',()=>{
+  const phrases={
+    en:['decision or missing detail','one reminder','progress','tool approvals','while waiting','final reply','options in chat'],
+    zh:['必须由我决定或补充信息','只提醒一次','普通进度','工具审批','等待期间','最终回复','选项留在对话中'],
+    ja:['判断や補足情報','まとめて一度','途中経過','ツールの承認','待機中','最終回答','選択肢はチャット'],
+    ko:['결정이나 추가 정보','한 번만','일반 진행 상황','도구 승인','대기 중','최종 답변','선택지는 대화']
+  };
+  for(const [language,[required,once,progress,approval,waiting,final,options]] of Object.entries(phrases)){
+    const {promptText,question,timing,invoke}=codexSetup(language);
+    for(const word of [required,once,waiting,options])assert.ok(question.includes(word),word);
+    for(const word of [progress,approval])assert.ok(timing.includes(word),word);
+    for(const word of [final,'question_dedup','true','speak --question','status','enabled'])assert.ok(invoke.includes(word),word);
+    assert.equal(promptText.split('speak --question').length,2);
+    assert.doesNotMatch(promptText,/CODEX_THREAD_ID|send_message_to_thread|turn\/steer|microphone/);
+  }
 });
 
 test('changing language refreshes the entire preview and what gets copied',async()=>{

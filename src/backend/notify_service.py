@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import pwd
+import re
 import socket
 import socketserver
 import stat
@@ -134,10 +135,20 @@ class Notifications:
             raise ValueError('Expected JSON object')
         op = request.get('op')
         if op in ('status', 'list') and set(request) == {'op'}:
-            return {'ok': True, 'mode': 'mock' if self.mock else 'manual',
-                    'speech': self.live.status(), 'voice': self.voice,
-                    'clips': ['complete'] if self.has_clip() else []}
-        if op in ('show', 'speak') and set(request) == {'op', 'text'}:
+            result = {'ok': True, 'mode': 'mock' if self.mock else 'manual',
+                      'speech': self.live.status(), 'voice': self.voice,
+                      'clips': ['complete'] if self.has_clip() else []}
+            if op == 'status':
+                result['question_dedup'] = True
+            return result
+        if op in ('show', 'speak'):
+            question_id = None
+            if op == 'speak' and set(request) == {'op', 'text', 'question_id'}:
+                question_id = request['question_id']
+                if not isinstance(question_id, str) or not re.fullmatch('[0-9a-f]{64}', question_id):
+                    raise ValueError('Invalid question digest')
+            elif set(request) != {'op', 'text'}:
+                raise ValueError('Invalid notification fields')
             text = request['text']
             if (not isinstance(text, str) or not text.strip() or len(text) > 2000
                     or any(0xd800 <= ord(c) <= 0xdfff for c in text)
@@ -147,7 +158,7 @@ class Notifications:
                 if not self.play_lock.acquire(blocking=False):
                     return {'ok': False, 'code': 'busy'}
                 try:
-                    return self.live.speak(text)
+                    return self.live.speak(text, question_id=question_id)
                 finally:
                     self.play_lock.release()
             with self.mutex:

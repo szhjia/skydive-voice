@@ -1,3 +1,5 @@
+import {PlaybackCaption} from './captions.mjs';
+
 export const MODEL = 'gpt-realtime-2.1-mini';
 export const VOICES = Object.freeze(['marin','cedar','alloy','ash','ballad','coral','echo','sage','shimmer','verse']);
 export const MAX_TEXT = 2000; // Deliberate local short-notification limit, not an API limit.
@@ -59,10 +61,10 @@ export function waitForIce(pc, signal) {
 // handshake credential, or send a second response for the same request.
 export class VoiceSession {
   constructor({signal, peerFactory, recorderFactory, audioFactory, streamPlayer, urls = URL,
-               onState = () => {}, timeoutMs = 90000, drainMs = 650,
+               onState = () => {}, onPlayback = () => {}, timeoutMs = 90000, drainMs = 650,
                persistent = false, lifetimeMs = 58 * 60 * 1000}) {
     Object.assign(this, {signal,peerFactory,recorderFactory,audioFactory,streamPlayer,urls,onState,
-      timeoutMs,drainMs,persistent,lifetimeMs});
+      onPlayback,timeoutMs,drainMs,persistent,lifetimeMs});
     this.epoch = 0;
     this.phase = 'idle';
     this.transcript = '';
@@ -245,9 +247,11 @@ export class VoiceSession {
     this.emit(this.phase === 'connected' ? 'idle' : this.phase);
   }
   monitorPlayback(turn) {
+    const caption = turn.caption = new PlaybackCaption(turn.text);
     const meter = this.meter = turn.context.createAnalyser();
     meter.fftSize = 4096;
     const samples = new Float32Array(meter.fftSize);
+    let peakLevel = 0;
     this.output.connect(meter);
     meter.connect(turn.context.destination);
     // Keep watching the local stream through the last syllable. WebRTC media
@@ -255,11 +259,25 @@ export class VoiceSession {
     turn.checkSignal = () => {
       if (turn !== this.turn) return;
       meter.getFloatTimeDomainData(samples);
-      if (!samples.some(value => Math.abs(value) > 0.001)) return;
-      turn.quietSince = turn.context.currentTime;
-      if (!turn.hasSignal) {
+      let energy = 0, audible = false;
+      for (const value of samples) {
+        if (Math.abs(value) > 0.001) audible = true;
+        energy += value * value;
+      }
+      const now = turn.context.currentTime;
+      if (audible) turn.quietSince = now;
+      if (!turn.hasSignal && audible) {
         turn.hasSignal = true;
         this.emit('playing');
+      }
+      if (turn.hasSignal) {
+        // Low background noise can cross the single-sample playback threshold.
+        // Gate caption time separately, without changing the CLI success test.
+        const level = audible ? Math.sqrt(energy / samples.length) : 0;
+        peakLevel = Math.max(peakLevel, level);
+        const voiced = level > Math.min(0.003, peakLevel * 0.04);
+        const text = caption.frame(now, voiced, turn.finishing);
+        this.onPlayback(text, level);
       }
     };
     this.meterTimer = setInterval(turn.checkSignal, 40);
@@ -305,9 +323,13 @@ export class VoiceSession {
     }
     const turn = this.turn;
     if (!turn?.sent || turn.finishing) return;
-    if (event.type === 'response.created') turn.id = event.response?.id;
+    if (event.type === 'response.created' && !turn.id) turn.id = event.response?.id;
     const id = event.response_id ?? event.response?.id;
     if (turn.id && id && id !== turn.id) return;
+    if (turn.caption && (!id || id === turn.id)) {
+      if (event.type === 'response.output_audio_transcript.delta') turn.caption.update(event.delta);
+      if (event.type === 'response.output_audio_transcript.done') turn.caption.update(event.transcript, true);
+    }
     if (event.type === 'output_audio_buffer.started' && turn.context) turn.checkSignal();
     if (event.type === 'response.output_audio_transcript.delta' && typeof event.delta === 'string' && !turn.context) {
       this.transcript = (this.transcript + event.delta).slice(0,12000);

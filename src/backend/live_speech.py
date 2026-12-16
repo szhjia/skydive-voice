@@ -2,8 +2,10 @@
 import secrets
 import threading
 import time
+from collections import deque
 
 VOICES = ("marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse")
+QUESTION_WINDOW = 120
 
 
 class LiveSpeech:
@@ -12,6 +14,7 @@ class LiveSpeech:
         self.session = None
         self.until = 0
         self.job = None
+        self.recent_questions = deque(maxlen=128)
 
     def _enabled(self):
         return bool(self.session and time.monotonic() < self.until)
@@ -30,12 +33,21 @@ class LiveSpeech:
         with self.changed:
             self._cancel()
 
-    def speak(self, text, pickup=5, completion=100):
+    def speak(self, text, pickup=5, completion=100, *, question_id=None):
         with self.changed:
             if not self._enabled():
                 return {'ok': False, 'code': 'disconnected'}
             if self.job:
                 return {'ok': False, 'code': 'busy'}
+            if question_id is not None:
+                # Reserve before pickup. A failed or lost reply can still cost
+                # money. Only local digests survive a listener reconnect.
+                now = time.monotonic()
+                while self.recent_questions and self.recent_questions[0][1] <= now:
+                    self.recent_questions.popleft()
+                if any(key == question_id for key, _ in self.recent_questions):
+                    return {'ok': False, 'code': 'duplicate_question'}
+                self.recent_questions.append((question_id, now + QUESTION_WINDOW))
             job = self.job = {'id': secrets.token_hex(12), 'text': text, 'taken': False, 'result': None}
             self.changed.notify_all()
             try:

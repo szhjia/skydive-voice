@@ -38,6 +38,59 @@ class LiveIntegrationTests(unittest.TestCase):
         conn.close()
         return result
 
+    def test_question_reminders_are_thread_scoped_and_option_reading_is_explicit(self):
+        cli = [ROOT / 'skydive-voice', '--mock', '--runtime-dir', str(self.root)]
+        first = {'PATH':'/usr/bin:/bin', 'CODEX_THREAD_ID':'fixture-first'}
+        second = dict(first, CODEX_THREAD_ID='fixture-second')
+        unknown = {'PATH':first['PATH']}
+        question = '请选择布局。'
+        def call(env, *args):
+            result = subprocess.run(cli + list(args), env=env, capture_output=True, text=True, timeout=4)
+            self.assertEqual(result.stderr, '')
+            data = json.loads(result.stdout)
+            self.assertEqual(result.returncode, 0 if data['ok'] else 1)
+            return data
+
+        self.assertFalse(call(unknown, 'status')['question_dedup'])
+        self.assertEqual(call(unknown, 'speak', '--question', question)['code'], 'missing_thread')
+        self.assertEqual(call(first, 'speak', '--question', question)['code'], 'disconnected')
+        _, session = self.post({'op':'enable'})
+        self.assertTrue(call(first, 'status')['question_dedup'])
+        progress = 'Checking whether the build succeeded? Still running.'
+        self.assertFalse(call(first, 'show', '--text', progress)['synthesis'])
+        self.assertEqual([item['text'] for item in self.state.drain()], [progress])
+        self.assertEqual(self.state.live.exchange(dict(session, op='next'), True, wait=0), {})
+
+        def deliver(env, text, flag, result='played'):
+            with subprocess.Popen(cli + ['speak', flag, text], env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as child:
+                try:
+                    code, job = self.post(dict(session, op='next'))
+                    self.assertEqual(code, 200)
+                    self.assertEqual(set(job), {'id','text','expires'})
+                    self.assertEqual(job['text'], text)
+                    self.assertEqual(call(env, 'status')['speech'], 'busy')
+                    self.assertEqual(self.post(dict(session, op='finish', id=job['id'], result=result))[0], 200)
+                    out, err = child.communicate(timeout=4)
+                    self.assertEqual(json.loads(out)['ok'], result == 'played')
+                    for private in (text, 'fixture-', 'question_id'):
+                        self.assertNotIn(private, out + err)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+
+        deliver(first, question, '--question')
+        duplicate = call(first, 'speak', '--question', '  ' + question + '\n')
+        self.assertEqual(duplicate, {'ok':False, 'code':'duplicate_question'})
+        deliver(second, question, '--question', 'failed')
+        self.assertEqual(call(second, 'speak', '--question', question), duplicate)
+        deliver(first, '请选择颜色。', '--question')
+        deliver(first, 'A. 简版。B. 详版。C. 保留 $5 和 $(literal)。', '--')
+        deliver(first, '任务已完成。', '--')
+        self.assertEqual(self.state.live.exchange(dict(session, op='next'), True, wait=0), {})
+        self.assertEqual(self.state.drain(), [])
+        self.assertEqual(self.post(dict(session, op='disable'))[0], 200)
+
     def test_task_summaries_are_literal_single_arguments_in_the_mock_session(self):
         cli = [ROOT / 'skydive-voice', '--mock', '--runtime-dir', str(self.root)]
 

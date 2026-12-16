@@ -3,6 +3,7 @@ import {attachPicker} from "./pickers.mjs";
 import {messages, resolveLanguage, messageFor, codexSetup} from './i18n.mjs';
 import {createMock} from './mock.mjs';
 import {bindNotifications, liveClient} from './notifications.mjs';
+import {bindCaptions} from './captions.mjs';
 
 // Only an opaque browser identifier is persisted here. The API key stays in Keychain.
 export function browserProfile(browser) {
@@ -121,6 +122,7 @@ export function mount(doc, mode, deps = {}) {
   let checking = false;
   const {showToast, dismissToast} = createToasts(doc);
   const setup = bindCodexSetup(doc, {dismissToast});
+  const captions = bindCaptions(doc);
   const report = code => {
     if (active) showToast(messageFor(code, language.value), true);
   };
@@ -163,7 +165,7 @@ export function mount(doc, mode, deps = {}) {
     key.setAttribute('aria-label', t.key);
     voice.setAttribute('aria-label', t.voice);
     el('clear').textContent = t.clear;
-    el('sample').textContent = t.sample;
+    captions.reset(t.sample);
     el('connection').title = t.connectionHint;
     el('mode').hidden = !mode.mock;
     el('mode').textContent = mode.mock ? t.mock : '';
@@ -178,8 +180,10 @@ export function mount(doc, mode, deps = {}) {
   };
   const session = new VoiceSession({
     ...transport, persistent:!!mode.desktop, streamPlayer: () => new Audio(),
+    onPlayback: captions.frame,
     onState: next => {
       state = next;
+      if (next.phase !== 'playing') captions.reset(t.sample);
       if (mode.desktop && next.phase === 'connected' && !opening && !live) session.coolDown();
       if (next.code) report(next.code);
       render();

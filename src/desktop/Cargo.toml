@@ -1,6 +1,6 @@
 [package]
 name = "skydive-voice"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2021"
 description = "Local Skydive Voice desktop shell, menu bar notifications"
 

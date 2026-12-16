@@ -77,6 +77,11 @@ class LoopbackTests(unittest.TestCase):
         greeting = body.split(b'</header>', 1)[1].split(b'<section>', 1)[0]
         self.assertIn(b'class="sample"', greeting)
         self.assertIn(b'<svg', greeting)
+        self.assertIn(b'id="wave"', greeting)
+        status, module_headers, module = self.request(path='/captions.mjs')
+        self.assertEqual(status, 200)
+        self.assertIn('text/javascript', module_headers['Content-Type'])
+        self.assertIn(b'PlaybackCaption', module)
         self.assertIn(b'id="sample"', greeting)
         self.assertLess(body.index(b'id="sample"'), body.index(b'id="api-key"'))
         for control in (b'intro', b'alert-row', b'test-alert', b'save-clip', b'error'):

@@ -31,6 +31,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/sv.svg": ("sv.svg", "image/svg+xml"),
           "/pickers.mjs": ("pickers.mjs", "text/javascript; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+          "/captions.mjs": ("captions.mjs", "text/javascript; charset=utf-8"),
           "/realtime.mjs": ("realtime.mjs", "text/javascript; charset=utf-8"),
           "/mock.mjs": ("mock.mjs", "text/javascript; charset=utf-8")}
 STATIC['/i18n.mjs'] = ('i18n.mjs', 'text/javascript; charset=utf-8')

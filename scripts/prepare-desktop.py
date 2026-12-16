@@ -9,7 +9,7 @@ SOURCES = {
     'backend': ('server.py', 'notify_service.py', 'live_speech.py'),
     'cli': ('voice-notify.py', 'skydive-voice'),
     'frontend': ('index.html', 'styles.css', 'sv.svg', 'app.js', 'pickers.mjs',
-                 'i18n.mjs', 'realtime.mjs', 'mock.mjs', 'notifications.mjs'),
+                 'i18n.mjs', 'realtime.mjs', 'captions.mjs', 'mock.mjs', 'notifications.mjs'),
 }
 FILES = {name: ROOT / 'src' / folder / name
          for folder, names in SOURCES.items() for name in names}
