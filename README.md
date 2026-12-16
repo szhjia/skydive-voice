@@ -2,11 +2,9 @@
 
 Skydive Voice reads local notifications aloud through OpenAI Realtime. It runs in the macOS menu bar and leaves Skydive's built-in speech unchanged.
 
-[Download for Apple Silicon](https://github.com/szhjia/skydive-voice/releases/latest) · [MIT license](LICENSE) · [Star history](https://www.star-history.com/#szhjia/skydive-voice&Date)
-
 ## Get started
 
-1. Use macOS 12.3 or later with a working `/usr/bin/python3` from Xcode Command Line Tools. Verify the ZIP against the release checksum, unzip it and move **Skydive Voice.app** to **Applications**.
+1. Use a Mac with Apple Silicon, macOS 12.3 or later and a working `/usr/bin/python3` from Xcode Command Line Tools. Verify the ZIP against the release checksum, unzip it and move **Skydive Voice.app** to **Applications**.
 2. Open the app, enter your OpenAI API key and click **Save**. Choose a voice and click **Test voice** to preview it. The app follows your macOS language settings for English, Chinese, Japanese or Korean.
 3. Click **Connect** to enable speech for this session. **Disconnect** pauses notifications. Closing the window keeps the service running. Use the **SV** menu to reopen settings or quit.
 
@@ -41,7 +39,7 @@ Run from the repository root. Open the printed URL to test with a local tone and
 /usr/bin/python3 -B server.py --mock
 ```
 
-Desktop development requires pnpm, Swift, Clang, Rust, Cargo Tauri CLI v2 and cached crates. Use `pnpm tauri dev` for development and `pnpm tauri build` for a locally signed app. Dev can make billable requests. For distribution, follow the [release skill](.agents/skills/release-skydive-voice/SKILL.md).
+Desktop development requires pnpm, Swift, Clang, Rust, Cargo Tauri CLI v2 and cached crates. Use `pnpm tauri dev` for development and `pnpm tauri build` for a locally signed app. Dev can make billable requests.
 
 Run the offline checks with Node.js and the desktop tools installed.
 
@@ -50,3 +48,29 @@ pnpm test
 /usr/bin/python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 pnpm desktop:test
 ```
+
+## Star History
+
+![GitHub stars for Skydive Voice over time](https://api.star-history.com/svg?repos=szhjia/skydive-voice&type=Date)
+
+## MIT License
+
+Copyright (c) 2026 Skydive Voice contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

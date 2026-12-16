@@ -13,6 +13,15 @@ src/desktop/icons/
 dist/
 .task-backups/
 .playwright-cli/
+# Local agent settings and planning documents
+/.agents/
+/.claude/
+/.zcode/
+/docs/superpower/
+/docs/superpowers/
+# Tests for the local release skill
+/tests/backend/test_release_skill.py
+/tests/integration/test_release_skill.py
 # Local product videos, captions and promotional assets
 /media/
 # Pre-release local notes, including private paths and historical test results
