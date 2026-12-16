@@ -1,0 +1,4 @@
+interface:
+  display_name: "Release Skydive Voice"
+  short_description: "Sign, notarize, publish and install Skydive Voice"
+  default_prompt: "Use $release-skydive-voice to prepare and verify the next Skydive Voice release, then perform only the distribution steps I authorize."

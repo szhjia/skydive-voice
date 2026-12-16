@@ -1,11 +1,22 @@
 # Skydive Voice
 
-- Keep this project independent, docs in English and all four UI languages in sync. English is the fallback.
-- The macOS menu bar app may reuse Realtime connections and speak local requests while enabled. Keep cached playback offline and show display-only. Use a private same-user socket (0700 directory, 0600 socket). No microphone, shell commands from clients, OS hooks or automatic retries of billable requests.
-- Only the user enters keys. Keep desktop, development and browser keys in separate macOS Keychain entries. Write or remove keys only on explicit Save/Remove. Never read keys for debugging, log them, store them in browser storage or return them to the page.
-- Use mocks by default. Live OpenAI tests are allowed when the user authorizes them. Stay within the approved text and call count. Never retry a billable request automatically.
-- Implement, add unit and integration tests, then run checks together. Fix failures in batches. Keep usage, costs and model sources in README.
-- Ask before installing dependencies, changing system settings, committing or publishing unless already authorized.
+## Development
+
+- Keep the project independent. Write documentation and project skills in English. Keep all four UI languages in sync, with English as the fallback.
+- Implement the change, add unit and integration tests, then run checks together. Fix failures in batches. Document API usage, costs and model sources in the README.
+- Use mocks by default. Run live OpenAI tests only with the user's authorization. Stay within the approved text and call count. Never retry a billable request automatically.
+- Ask before installing dependencies, changing system settings, committing or publishing unless the user has already authorized the action.
+
+## Runtime and credentials
+
+- The macOS menu bar app may reuse Realtime connections and speak local requests while enabled. Keep cached playback offline and `show` display-only.
+- Use a private Unix socket for the same macOS user. Set the directory mode to `0700` and the socket mode to `0600`. Do not use the microphone, accept shell commands from clients or install OS hooks.
+- Only the user enters API keys. Keep desktop, development and browser keys in separate macOS Keychain entries. Write or delete keys only on explicit **Save** or **Remove**. Never read keys for debugging, log them, store them in browser storage or return them to the page.
+
+## Releases
+
+- Use [release-skydive-voice](.agents/skills/release-skydive-voice/SKILL.md) for macOS release builds, Apple notarization, GitHub releases and local release installs. Perform only the requested stages.
+- Before committing or pushing, check the staged files and outgoing commits for secrets. Keep local signing settings, credentials, certificates and notarization receipts out of Git.
 
 ## Skydive Voice notifications
 
